@@ -82,7 +82,7 @@ jobs:
           fail=0
           while IFS=: read -r file name; do
             echo "$names" | grep -qx -- "$name" || { echo "$file names \`$name\` but no agent, skill or prompt has that name"; fail=1; }
-          done < <(grep -roE '`(zstack|onigiri)-[a-z0-9-]+`' --include='*.md' skills pi hooks README.md PROVENANCE.md AGENTS.md | tr -d '`' | sort -u)
+          done < <(grep -roE '`(zstack|wooper)-[a-z0-9-]+`' --include='*.md' skills pi hooks README.md PROVENANCE.md AGENTS.md | tr -d '`' | sort -u)
           exit $fail
       - name: every skill and playbook the docs name exists
         run: |
@@ -98,6 +98,6 @@ jobs:
           done < <(grep -roE '\*\*`?[a-z]+(-[a-z]+)*`?\*\*|/skill:[a-z-]+|\.\./[a-z-]+/SKILL\.md|(\.cursor/|\.pi/)?skills/[a-z-]+/' --include='*.md' skills pi hooks agents README.md PROVENANCE.md AGENTS.md | sort -u)
           while IFS=: read -r file ref; do
             name=$(echo "$ref" | sed -E 's#^playbooks/##; s#\.md$##; s#^\(`##; s#`\)$##')
-            [ -f "skills/onigiri-mode/playbooks/$name.md" ] || { echo "$file names playbook \`$name\` but skills/onigiri-mode/playbooks/$name.md does not exist"; fail=1; }
-          done < <({ grep -roE 'playbooks/[a-z-]+\.md' --include='*.md' skills pi hooks agents README.md PROVENANCE.md AGENTS.md || true; grep -HoE '\(`[a-z-]+`\)' skills/onigiri-mode/SKILL.md || true; } | sort -u)
+            [ -f "skills/wooper-mode/playbooks/$name.md" ] || { echo "$file names playbook \`$name\` but skills/wooper-mode/playbooks/$name.md does not exist"; fail=1; }
+          done < <({ grep -roE 'playbooks/[a-z-]+\.md' --include='*.md' skills pi hooks agents README.md PROVENANCE.md AGENTS.md || true; grep -HoE '\(`[a-z-]+`\)' skills/wooper-mode/SKILL.md || true; } | sort -u)
           exit $fail
