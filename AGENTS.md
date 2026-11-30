@@ -1,8 +1,8 @@
 # zstack
 
-For any non-trivial coding task, read the **onigiri-mode** skill first.
+For any non-trivial coding task, read the **wooper-mode** skill first.
 
-Do the work in the main thread, in verifiable units. Use delegates only at the steps onigiri-mode's Subagents section names.
+Do the work in the main thread, in verifiable units. Use delegates only at the steps wooper-mode's Subagents section names.
 
 A change to `queue.py`'s steps or its pass changes `model/Queue.tla` to match in the same change, with a mutant in `model/queue_mutants.py` for the bug it fixes, so the fix is model-checked (`tests/queue-model.sh`).
 

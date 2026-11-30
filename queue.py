@@ -731,7 +731,7 @@ BRIEF = """# {id}
 
 repo: a worktree of `{clone}`
 
-Follow onigiri-mode and the invariants, which are already in your context. Nothing enforces these, so they are yours to judge:
+Follow the assigned coding worker section of wooper-mode and the invariants, which are already in your context. Nothing enforces these, so they are yours to judge:
 {guidance}
 
 When your PR is open and you believe it is done, have the verifier check its head, and wait for its answer inside this turn: do not end your turn while it runs. Put this line in its brief with the PR number and the full head sha filled in: `{env} {queue} verified {id} <pr number> <head sha> auto`, `review` or `fail`. The verifier runs it as its last step, with those variables, since its session may not have yours; you never do.

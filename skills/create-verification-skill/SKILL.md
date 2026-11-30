@@ -5,7 +5,7 @@ description: "Generate a project-local verification skill that drives your app t
 
 # Create a verification skill
 
-onigiri-mode says verify against the real thing. This skill makes that repeatable for one repo. It writes a project-local skill (`.pi/skills/verify-<app>/`), tailored to the repo, that launches the real app, exercises a feature the way a user would, and captures evidence. Write it for the next session, not for a human. It will be read cold, mid-task, by a session that has never seen the app.
+wooper-mode says verify against the real thing. This skill makes that repeatable for one repo. It writes a project-local skill (`.pi/skills/verify-<app>/`), tailored to the repo, that launches the real app, exercises a feature the way a user would, and captures evidence. Write it for the next session, not for a human. It will be read cold, mid-task, by a session that has never seen the app.
 
 ## 1. Interview the repo, not the user
 
@@ -38,7 +38,7 @@ Create `.pi/skills/verify-<app>/features/README.md` plus one file per user-facin
 
 Run its own instructions end to end once: launch, doctor, drive ONE mapped feature (one is enough, since the map exists so later runs can cover the rest), capture evidence, clean up. After cleanup, confirm the evidence still exists at the named location. A cleanup that eats the proof fails this step. Fix what fails, and run the generated cleanup after every failed iteration too, so broken attempts don't strand processes and ports. A generated skill that was never executed is a draft, not a deliverable. If you proved it in a stand-in for the real target (a container in place of a fresh VM, a local stack in place of a remote one), list every setup step the stand-in did that the target will not. Those steps stay unverified until a run on the real target covers them.
 
-The generated skill is repo content, not local agent config, so ship it as a Change through onigiri-mode's Pull requests playbook. If the repo's rules keep `.pi/` out of version control, leave it uncommitted and say where it is.
+The generated skill is repo content, not local agent config, so ship it as a Change through wooper-mode's Pull requests playbook. If the repo's rules keep `.pi/` out of version control, leave it uncommitted and say where it is.
 
 ## 5. Offer the maintenance loop
 
