@@ -30,7 +30,7 @@ Init ==
 
 Set(m, i, s) == q' = [q EXCEPT ![m][i] = s]
 Busy(m) == Cardinality({j \in Items : q[m][j] = "running"})
-TokenBusy(m) == Cardinality({j \in Items : q[m][j] = "running" \/ (j \in pending /\ j \in Accepts[m])})
+TokenBusy(m) == Cardinality({j \in Items : q[m][j] = "running" \/ (m \in Outside /\ j \in pending /\ j \in Accepts[m])})
 TotalBusy(m) == TokenBusy(m) + outside[m]
 drops == <<gone, lost, dropped, requeued, retried, broken, red>>
 work == <<pre, unread, up, full, outside, sibChecked, stalePol, pr, status, stale, merged, inq, drops, badMerge, okAtMerge>>
@@ -47,11 +47,11 @@ Launch(m, i) == q[m][i] = "none" /\ i \in Accepts[m] /\ i \notin held /\ First(m
   /\ m \notin full
   /\ m \notin stalePol
   /\ ~(i \in Resumes /\ i \in pr)
-  /\ i \notin pending
+  /\ ~(m \in Outside /\ i \in pending)
   /\ Set(m, i, "running") /\ pending' = pending \cup {i} /\ twoThreads' = (twoThreads \/ i \in pending \/ i \in thread)
   /\ jumped' = (jumped \/ ~First(m, i)) /\ startedHeld' = (startedHeld \/ i \in held) /\ crowded' = (crowded \/ TotalBusy(m) >= Cap) /\ launchedFull' = (launchedFull \/ m \in full) /\ launchedStale' = (launchedStale \/ m \in stalePol)
   /\ UNCHANGED <<held, work, needless, endedUnverified, thread, diedCleared, unmarkedCleared, refusedRerun, idle, cleanedLive>>
-Relaunch(m, i) == q[m][i] = "none" /\ i \notin pending /\ i \in Resumes /\ i \in pr /\ i \notin held /\ i \in Accepts[m] /\ First(m, i) /\ TotalBusy(m) < Cap /\ m \notin full /\ m \notin stalePol
+Relaunch(m, i) == q[m][i] = "none" /\ ~(m \in Outside /\ i \in pending) /\ i \in Resumes /\ i \in pr /\ i \notin held /\ i \in Accepts[m] /\ First(m, i) /\ TotalBusy(m) < Cap /\ m \notin full /\ m \notin stalePol
   /\ Needed(i)
   /\ Set(m, i, "running") /\ twoThreads' = (twoThreads \/ i \in pending \/ i \in thread) /\ pending' = pending \cup {i}
   /\ jumped' = (jumped \/ ~First(m, i)) /\ startedHeld' = (startedHeld \/ i \in held)
@@ -119,7 +119,7 @@ IdleOver(m, i) == q[m][i] = "waiting" /\ i \in idle /\ i \notin thread
 Rerun(m, i) == IdleOver(m, i) /\ idle' = idle \ {i} /\ (IF i \in pr THEN UNCHANGED q ELSE Set(m, i, "none"))
   /\ UNCHANGED <<held, work, startedHeld, needless, jumped, crowded, endedUnverified, thread, pending, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, launchedStale, cleanedLive>>
 Started(i) == i \in pending /\ i \notin thread /\ thread' = thread \cup {i}
-  /\ pending' = (IF (\E m \in Machines : q[m][i] = "running") THEN pending \ {i} ELSE pending)
+  /\ pending' = (IF (\E m \in Machines : q[m][i] = "running") \/ ~(\E m \in Outside : i \in Accepts[m]) THEN pending \ {i} ELSE pending)
   /\ UNCHANGED <<q, held, work, startedHeld, needless, jumped, crowded, endedUnverified, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, launchedStale, idle, cleanedLive>>
 Lost(i) == i \in pending /\ i \notin thread /\ pending' = pending \ {i}
   /\ UNCHANGED <<q, held, work, startedHeld, needless, jumped, crowded, endedUnverified, thread, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, launchedStale, idle, cleanedLive>>

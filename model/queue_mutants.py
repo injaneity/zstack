@@ -97,7 +97,7 @@ M = [
     (
         "reset-allows-double-start",
         "resetting the local queue row allows a second launch while the item's machine token is still pending",
-        [("  /\\ ~(i \\in Resumes /\\ i \\in pr)\n  /\\ i \\notin pending\n",
+        [("  /\\ ~(i \\in Resumes /\\ i \\in pr)\n  /\\ ~(m \\in Outside /\\ i \\in pending)\n",
           "  /\\ ~(i \\in Resumes /\\ i \\in pr)\n")],
         "OneThreadPerItem",
         OUTSIDE_CAP2,
