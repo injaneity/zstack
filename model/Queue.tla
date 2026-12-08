@@ -47,11 +47,11 @@ Launch(m, i) == q[m][i] = "none" /\ i \in Accepts[m] /\ i \notin held /\ First(m
   /\ m \notin full
   /\ m \notin stalePol
   /\ ~(i \in Resumes /\ i \in pr)
-  /\ i \notin pending /\ i \notin thread
+  /\ i \notin pending
   /\ Set(m, i, "running") /\ pending' = pending \cup {i} /\ twoThreads' = (twoThreads \/ i \in pending \/ i \in thread)
   /\ jumped' = (jumped \/ ~First(m, i)) /\ startedHeld' = (startedHeld \/ i \in held) /\ crowded' = (crowded \/ TotalBusy(m) >= Cap) /\ launchedFull' = (launchedFull \/ m \in full) /\ launchedStale' = (launchedStale \/ m \in stalePol)
   /\ UNCHANGED <<held, work, needless, endedUnverified, thread, diedCleared, unmarkedCleared, refusedRerun, idle, cleanedLive>>
-Relaunch(m, i) == q[m][i] = "none" /\ i \notin pending /\ i \notin thread /\ i \in Resumes /\ i \in pr /\ i \notin held /\ i \in Accepts[m] /\ First(m, i) /\ TotalBusy(m) < Cap /\ m \notin full /\ m \notin stalePol
+Relaunch(m, i) == q[m][i] = "none" /\ i \notin pending /\ i \in Resumes /\ i \in pr /\ i \notin held /\ i \in Accepts[m] /\ First(m, i) /\ TotalBusy(m) < Cap /\ m \notin full /\ m \notin stalePol
   /\ Needed(i)
   /\ Set(m, i, "running") /\ twoThreads' = (twoThreads \/ i \in pending \/ i \in thread) /\ pending' = pending \cup {i}
   /\ jumped' = (jumped \/ ~First(m, i)) /\ startedHeld' = (startedHeld \/ i \in held)
@@ -118,16 +118,19 @@ IdleEnds(i) == i \in idle /\ i \in thread /\ thread' = thread \ {i}
 IdleOver(m, i) == q[m][i] = "waiting" /\ i \in idle /\ i \notin thread
 Rerun(m, i) == IdleOver(m, i) /\ idle' = idle \ {i} /\ (IF i \in pr THEN UNCHANGED q ELSE Set(m, i, "none"))
   /\ UNCHANGED <<held, work, startedHeld, needless, jumped, crowded, endedUnverified, thread, pending, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, launchedStale, cleanedLive>>
-Started(i) == i \in pending /\ pending' = pending \ {i} /\ thread' = thread \cup {i}
+Started(i) == i \in pending /\ i \notin thread /\ thread' = thread \cup {i}
+  /\ pending' = (IF (\E m \in Machines : q[m][i] = "running") THEN pending \ {i} ELSE pending)
   /\ UNCHANGED <<q, held, work, startedHeld, needless, jumped, crowded, endedUnverified, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, launchedStale, idle, cleanedLive>>
-Lost(i) == i \in pending /\ pending' = pending \ {i}
+Lost(i) == i \in pending /\ i \notin thread /\ pending' = pending \ {i}
   /\ UNCHANGED <<q, held, work, startedHeld, needless, jumped, crowded, endedUnverified, thread, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, launchedStale, idle, cleanedLive>>
 Abort(m, i) == q[m][i] = "running" /\ i \notin thread /\ i \notin pending /\ Set(m, i, "none") /\ UNCHANGED <<held, work, history>>
-PreStartFail(m, i) == q[m][i] = "running" /\ i \in pending /\ Set(m, i, "none") /\ pending' = pending \ {i}
+PreStartFail(m, i) == q[m][i] = "running" /\ i \in pending /\ i \notin thread /\ Set(m, i, "none") /\ pending' = pending \ {i}
   /\ UNCHANGED <<held, work, startedHeld, needless, jumped, crowded, endedUnverified, thread, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, launchedStale, idle, cleanedLive>>
-ResetQueue(m, i) == m \in Outside /\ q[m][i] = "running" /\ i \in pending /\ Set(m, i, "none") /\ UNCHANGED <<held, work, history>>
-OrphanEnd(i) == (\E m \in Outside : i \in Accepts[m]) /\ i \in thread /\ i \notin idle /\ (\A m \in Machines : q[m][i] # "running") /\ thread' = thread \ {i}
-  /\ UNCHANGED <<q, held, work, startedHeld, needless, jumped, crowded, endedUnverified, pending, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, launchedStale, idle, cleanedLive>>
+ResetQueue(m, i) == m \in Outside /\ q[m][i] = "running" /\ i \in pending /\ i \notin thread /\ Set(m, i, "none") /\ UNCHANGED <<held, work, history>>
+SaveFail(m, i) == m \in Outside /\ q[m][i] = "running" /\ i \in pending /\ i \notin thread /\ Set(m, i, "none") /\ thread' = thread \cup {i}
+  /\ UNCHANGED <<held, work, startedHeld, needless, jumped, crowded, endedUnverified, pending, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, launchedStale, idle, cleanedLive>>
+OrphanEnd(i) == (\E m \in Outside : i \in Accepts[m]) /\ i \in thread /\ i \notin idle /\ (\A m \in Machines : q[m][i] # "running") /\ thread' = thread \ {i} /\ pending' = pending \ {i}
+  /\ UNCHANGED <<q, held, work, startedHeld, needless, jumped, crowded, endedUnverified, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, launchedStale, idle, cleanedLive>>
 Settle(m, i) == q[m][i] = "waiting" /\ i \in merged /\ i \notin idle /\ Set(m, i, "done") /\ cleanedLive' = (cleanedLive \/ i \in idle /\ i \in thread)
   /\ UNCHANGED <<held, work, startedHeld, needless, jumped, crowded, endedUnverified, thread, pending, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, launchedStale, idle>>
 Ended(m, i) == i \in Resumes /\ q[m][i] = "waiting" /\ i \notin thread /\ i \notin idle /\ i \in pr
@@ -170,7 +173,7 @@ Mend(i) == i \in unread /\ unread' = unread \ {i} /\ UNCHANGED <<q, held, pre, u
 
 Next ==
   \/ \E m \in Machines, i \in Items :
-       Launch(m, i) \/ Relaunch(m, i) \/ Push(m, i) \/ ThreadMerge(m, i) \/ PassMerge(m, i) \/ Dequeue(m, i) \/ Observe(m, i) \/ TurnEnd(m, i) \/ Freed(m, i) \/ Die(m, i) \/ Idle(m, i) \/ Rerun(m, i) \/ Abort(m, i) \/ PreStartFail(m, i) \/ ResetQueue(m, i) \/ Settle(m, i)
+       Launch(m, i) \/ Relaunch(m, i) \/ Push(m, i) \/ ThreadMerge(m, i) \/ PassMerge(m, i) \/ Dequeue(m, i) \/ Observe(m, i) \/ TurnEnd(m, i) \/ Freed(m, i) \/ Die(m, i) \/ Idle(m, i) \/ Rerun(m, i) \/ Abort(m, i) \/ PreStartFail(m, i) \/ ResetQueue(m, i) \/ SaveFail(m, i) \/ Settle(m, i)
        \/ Resume(m, i) \/ Unresume(m, i) \/ Unblock(m, i)
        \/ Verdict(m, i, "auto") \/ Verdict(m, i, "review") \/ Verdict(m, i, "none")
   \/ \E i \in Items : HumanMerge(i) \/ Hold(i) \/ Unhold(i) \/ Approve(i) \/ Garble(i) \/ Mend(i) \/ Break(i) \/ Redden(i) \/ Started(i) \/ Lost(i) \/ IdleEnds(i) \/ OrphanEnd(i)

@@ -97,8 +97,20 @@ M = [
     (
         "reset-allows-double-start",
         "resetting the local queue row allows a second launch while the item's machine token is still pending",
-        [("  /\\ ~(i \\in Resumes /\\ i \\in pr)\n  /\\ i \\notin pending /\\ i \\notin thread\n",
+        [("  /\\ ~(i \\in Resumes /\\ i \\in pr)\n  /\\ i \\notin pending\n",
           "  /\\ ~(i \\in Resumes /\\ i \\in pr)\n")],
+        "OneThreadPerItem",
+        OUTSIDE_CAP2,
+    ),
+    (
+        "save-fail-clears-reservation",
+        "a failed post-launch queue save clears the machine reservation before the row is written",
+        [('SaveFail(m, i) == m \\in Outside /\\ q[m][i] = "running" /\\ i \\in pending /\\ i \\notin thread'
+          ' /\\ Set(m, i, "none") /\\ thread\' = thread \\cup {i}\n'
+          '  /\\ UNCHANGED <<held, work, startedHeld, needless, jumped, crowded, endedUnverified, pending,',
+          'SaveFail(m, i) == m \\in Outside /\\ q[m][i] = "running" /\\ i \\in pending /\\ i \\notin thread'
+          ' /\\ Set(m, i, "none") /\\ thread\' = thread \\cup {i} /\\ pending\' = pending \\ {i}\n'
+          '  /\\ UNCHANGED <<held, work, startedHeld, needless, jumped, crowded, endedUnverified,')],
         "OneThreadPerItem",
         OUTSIDE_CAP2,
     ),
