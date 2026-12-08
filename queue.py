@@ -82,6 +82,10 @@ class Refused(Exception):
     pass
 
 
+class PreStartRefused(Refused):
+    pass
+
+
 class Unfinished(Exception):
     pass
 
@@ -854,12 +858,14 @@ def active_threads(pol):
     return found
 
 
-def global_lock_path(pol):
-    if machine_places(pol) is None:
-        return None
+def machine_lock_file():
     base = os.path.expanduser("~/.cache/zstack")
     digest = hashlib.sha256(os.path.realpath(t3_db()).encode("utf-8")).hexdigest()[:16]
     return os.path.join(base, f"machine-{digest}.lock")
+
+
+def global_lock_path(pol):
+    return None if machine_places(pol) is None else machine_lock_file()
 
 
 def global_state_path(lock_path):
@@ -909,10 +915,16 @@ def read_global_pending(state_path):
     for tok, rec in data["pending"].items():
         if not isinstance(tok, str) or not tok or not isinstance(rec, dict):
             return None
-        r, ident, pid = rec.get("root"), rec.get("id"), rec.get("pid")
-        if not isinstance(r, str) or not r or not isinstance(ident, str) or not ident or type(pid) is not int or pid <= 0:
+        r, ident, pid, at, clone = rec.get("root"), rec.get("id"), rec.get("pid"), rec.get("at"), rec.get("clone")
+        if (not isinstance(r, str) or not r or not isinstance(ident, str) or not ident
+                or type(pid) is not int or pid <= 0 or not isinstance(at, str) or len(at) < 19
+                or not isinstance(clone, str) or not clone):
             return None
-        out[tok] = {"root": r, "id": ident, "pid": pid}
+        try:
+            datetime.strptime(at[:19], "%Y-%m-%dT%H:%M:%S")
+        except ValueError:
+            return None
+        out[tok] = {"root": r, "id": ident, "pid": pid, "at": at, "clone": clone}
     return out
 
 
@@ -924,24 +936,51 @@ def write_global_pending(state_path, pending):
     os.replace(tmp, state_path)
 
 
-def record_global_pending(state_path, tok, mine, ident):
+def pending_entry_status(pol, rec, roots, configured_roots, t3_cache):
+    r, ident, pid, at, clone = rec["root"], rec["id"], rec["pid"], rec["at"], rec["clone"]
+    if r not in roots:
+        running = read_queue_running(os.path.join(r, "queue.json"))
+        if running is None:
+            return "error", None
+        roots[r] = running
+    running = roots[r]
+    it = running.get(ident) if isinstance(running, dict) else None
+    if it is not None and it.get("thread"):
+        return "tracked", it["thread"]
+    if pid_alive(pid):
+        return "pending", None
+    if r in configured_roots:
+        return ("pending", None) if it is not None else ("reclaim", None)
+    if clone not in t3_cache:
+        got = t3(pol, "list", "--project", clone)
+        t3_cache[clone] = got if isinstance(got, list) else None
+    rows = t3_cache[clone]
+    if rows is None:
+        return "error", None
+    mine = [row for row in rows if isinstance(row, dict) and row.get("title") == ident and (row.get("createdAt") or "") >= at]
+    if mine:
+        active = next((row["threadId"] for row in mine if row.get("status") in ACTIVE and row.get("threadId")), None)
+        return ("tracked", active) if active else ("reclaim", None)
+    if since(at) < pol["run"]["lost_min"] * 60:
+        return "pending", None
+    return "reclaim", None
+
+
+def record_global_pending(pol, state_path, tok, mine, ident, at, clone):
     g_pending = read_global_pending(state_path)
     if g_pending is None:
         return False
-    kept = {}
+    places = machine_places(pol)
+    if places is None:
+        return False
+    configured = {mine} | {os.path.realpath(os.path.expanduser(p["root"])) for p in places.values()
+                           if isinstance(p, dict) and isinstance(p.get("root"), str)}
+    roots, t3_cache, kept = {}, {}, {}
     for k, rec in g_pending.items():
-        r, item_id, pid = rec["root"], rec["id"], rec["pid"]
-        running = read_queue_running(os.path.join(r, "queue.json"))
-        if running is None:
+        st, _ = pending_entry_status(pol, rec, roots, configured, t3_cache)
+        if st in ("pending", "error"):
             kept[k] = rec
-        elif running is False:
-            if pid_alive(pid):
-                kept[k] = rec
-        else:
-            it = running.get(item_id)
-            if it is not None and it.get("thread") is None:
-                kept[k] = rec
-    kept[tok] = {"root": mine, "id": ident, "pid": os.getpid()}
+    kept[tok] = {"root": mine, "id": ident, "pid": os.getpid(), "at": at, "clone": clone}
     try:
         write_global_pending(state_path, kept)
     except OSError:
@@ -961,6 +1000,26 @@ def clear_global_pending(lock_path, tok):
                 return
             g_pending.pop(tok, None)
             write_global_pending(state_path, g_pending)
+    except OSError:
+        return
+
+
+def clear_global_pending_items(lock_path, mine, ids):
+    if not lock_path or not ids:
+        return
+    state_path = global_state_path(lock_path)
+    if not os.path.lexists(state_path):
+        return
+    try:
+        os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+        with open(lock_path, "w") as mlock:
+            fcntl.flock(mlock, fcntl.LOCK_EX)
+            g_pending = read_global_pending(state_path)
+            if g_pending is None:
+                return
+            kept = {k: v for k, v in g_pending.items() if not (v["root"] == mine and v["id"] in ids)}
+            if len(kept) != len(g_pending):
+                write_global_pending(state_path, kept)
     except OSError:
         return
 
@@ -993,34 +1052,24 @@ def all_tracked(pol, q):
                 pending += 1
             else:
                 tracked.add(tid)
+    configured = set(roots)
     lock_path = global_lock_path(pol)
     if lock_path:
         g_pending = read_global_pending(global_state_path(lock_path))
         if g_pending is None:
             return None
+        t3_cache = {}
         for rec in g_pending.values():
-            r, ident, pid = rec["root"], rec["id"], rec["pid"]
+            r, ident = rec["root"], rec["id"]
             if (r, ident) in seen_pending:
                 continue
-            if r not in roots:
-                running = read_queue_running(os.path.join(r, "queue.json"))
-                if running is None:
-                    return None
-                roots[r] = running
-            running = roots[r]
-            if running is False:
-                if pid_alive(pid):
-                    seen_pending.add((r, ident))
-                    pending += 1
-                continue
-            it = running.get(ident)
-            if it is None:
-                continue
-            tid = it.get("thread")
-            if tid is None:
+            st, tid = pending_entry_status(pol, rec, roots, configured, t3_cache)
+            if st == "error":
+                return None
+            if st == "pending":
                 seen_pending.add((r, ident))
                 pending += 1
-            else:
+            elif st == "tracked" and tid:
                 tracked.add(tid)
     return tracked, pending
 
@@ -1149,11 +1198,14 @@ def t3(pol, *args, stdin=None):
 def launch(pol, up):
     clone = os.path.expanduser(pol["host"]["clone"])
     if git("-C", clone, "fetch", "--quiet", "origin")[0]:
-        raise Refused(f"git fetch origin failed in {clone}; not launching on an old tree")
+        raise PreStartRefused(f"git fetch origin failed in {clone}; not launching on an old tree")
     rc, base = (0, up["base"]) if up.get("base") else git("-C", clone, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
     if rc:
-        raise Refused(f"{clone} has no origin/HEAD, so its default branch is unknown: run `git remote set-head origin --auto` there")
-    provider, model = model_for("coding", pol)
+        raise PreStartRefused(f"{clone} has no origin/HEAD, so its default branch is unknown: run `git remote set-head origin --auto` there")
+    try:
+        provider, model = model_for("coding", pol)
+    except Refused as e:
+        raise PreStartRefused(str(e)) from None
     got = t3(pol, "start", clone, "-", "--title", up["id"], "--provider", provider, "--model", model, "--worktree", base.strip(),
              stdin=brief(pol, up))
     if not isinstance(got, dict):
@@ -1173,9 +1225,11 @@ def step(pol):
         up, waiting, skipped, listed_ids = first(pol, q)
         if up and "_machine" in pol and machine_places(pol) is None:
             up, waiting = None, "the machine config changed during the pass, so no thread is launched"
+        started_at = now(ms=True) if up else None
         if up and lock_path:
             cand = uuid.uuid4().hex
-            if record_global_pending(global_state_path(lock_path), cand, os.path.realpath(root(pol)), up["id"]):
+            clone = os.path.expanduser(pol["host"]["clone"])
+            if record_global_pending(pol, global_state_path(lock_path), cand, os.path.realpath(root(pol)), up["id"], started_at, clone):
                 tok = cand
             else:
                 up, waiting = None, "cannot record machine reservation state, so no thread is launched"
@@ -1184,7 +1238,7 @@ def step(pol):
         if up:
             q["running"][up["id"]] = {**{k: up[k] for k in ("kind", "n", "preapproved", "readonly", "title", "priority")},
                                       **{k: up[k] for k in ("dropped", "seen", "queued", "requeued", "kept") if k in up},
-                                      "thread": None, "worktree": None, "pr": up.get("pr"), "at": now(ms=True), "logged": True}
+                                      "thread": None, "worktree": None, "pr": up.get("pr"), "at": started_at, "logged": True}
             if up["kind"] == "task":
                 q["running"][up["id"]]["task"] = q["tasks"][up["id"]]
         said = {"launched": None, "waiting": waiting, "cleared": cleared, "kept": kept, "skipped": skipped}
@@ -1233,12 +1287,23 @@ def step(pol):
         return out
     try:
         thread, worktree = launch(pol, up)
+    except PreStartRefused as e:
+        def undo(q):
+            it = q["running"].get(up["id"])
+            if it and it.get("thread") is None:
+                del q["running"][up["id"]]
+                return True, True
+            return False, False
+        locked(pol, undo)
+        clear_global_pending(lock_path, tok)
+        return dict(out, waiting=str(e))
     except Refused as e:
         return dict(out, waiting=f"{e}; a later pass takes the thread if one did start, and launches {up['id']} again if none shows")
 
     def record(q):
         q["tasks"].pop(up["id"], None)
-        q["running"][up["id"]].update(thread=thread, worktree=worktree)
+        if up["id"] in q["running"]:
+            q["running"][up["id"]].update(thread=thread, worktree=worktree)
         return dict(out, launched={"id": up["id"], "thread": thread, "worktree": worktree}), True
     res = locked(pol, record)
     clear_global_pending(lock_path, tok)
@@ -1251,7 +1316,7 @@ def since(at):
 
 def reconcile(pol):
     def go(q):
-        dead, changed, rows = [], False, None
+        dead, resolved, changed, rows = [], [], False, None
 
         def listing():
             got = t3(pol, "list", "--project", os.path.expanduser(pol["host"]["clone"]))
@@ -1264,10 +1329,12 @@ def reconcile(pol):
                 mine = [r["threadId"] for r in rows if r["title"] == key and r["createdAt"] >= it["at"]]
                 if not mine and since(it["at"]) >= pol["run"]["lost_min"] * 60:
                     del q["running"][key]
+                    resolved.append(key)
                     changed = True
                 if not mine:
                     continue
                 it["thread"], changed = mine[0], True
+                resolved.append(key)
                 q["tasks"].pop(key, None)
             seen = t3(pol, "show", it["thread"], "--messages", "0")
             if not isinstance(seen, dict):
@@ -1283,8 +1350,11 @@ def reconcile(pol):
                     t.get("pendingRequestCount") or not (t.get("pendingBackgroundTasks") or t.get("blockedOnThreadWait"))):
                 it["idle"], changed = pol["run"]["idle_min"], True
                 dead.append((key, False))
-        return dead, changed
-    return locked(pol, go)
+        return (dead, resolved), changed
+    dead, resolved = locked(pol, go)
+    if resolved and pol["run"].get("global_cap"):
+        clear_global_pending_items(machine_lock_file(), os.path.realpath(root(pol)), set(resolved))
+    return dead
 
 
 def run_pass(pol):

@@ -119,13 +119,16 @@ class Case(unittest.TestCase):
         self.forge, self.cands, self.open, self.wakes, self.woken = Forge(), [], {}, [], []
         self.threads, self.briefed, self.status, self.t3_down, self.listing, self.free = {}, [], {}, False, [], {}
         self.updated, self.shown = {}, {}
-        for p in (patch.object(queue, "disk_free", lambda path: self.free.get(path, 2**50)),
+        for p in (patch.dict(os.environ, {"T3CODE_HOME": str(self.root / "t3")}),
+                  patch.object(queue, "disk_free", lambda path: self.free.get(path, 2**50)),
                   patch.object(queue, "gh", self.forge.gh),
                   patch.object(queue, "candidates", lambda errors, pol: list(self.cands)),
                   patch.object(queue, "open_prs", lambda errors, name: dict(self.open)),
                   patch.object(queue, "wake", self.wake), patch.object(queue, "launch", self.launch), patch.object(queue, "t3", self.t3)):
             p.start()
             self.addCleanup(p.stop)
+        lp = queue.machine_lock_file()
+        self.addCleanup(lambda: [os.unlink(x) for x in (lp, queue.global_state_path(lp)) if os.path.lexists(x)])
 
     def wake(self, pol, kind, said, pr=None, thread=None):
         self.wakes.append((kind, said, pr))
@@ -589,6 +592,7 @@ class Launch(Case):
         def launch_a_while_b_runs(p, up):
             link.unlink()
             os.symlink(str(m2), link)
+            (self.root / "ra-old" / "queue.json").write_text('{"running":{},"waiting":{},"tasks":{},"verdicts":{},"done":[]}\n')
             pol_b["_machine"] = {"file": str(link), "data": queue.validate_machine(queue.read_toml(str(link)))}
             b_res["got"] = queue.step(pol_b)
             return "t-a1", str(self.root / "wt-a1")
@@ -597,8 +601,61 @@ class Launch(Case):
         self.assertEqual(got_a["launched"]["id"], "a1")
         self.assertIsNone(b_res["got"]["launched"])
         self.assertEqual(b_res["got"]["waiting"], "the machine is at its thread cap: 1 active, cap 1")
-        state = queue.read_global_pending(queue.global_state_path(queue.global_lock_path(pol_b)))
-        self.assertEqual(state, {})
+        state_path = queue.global_state_path(queue.global_lock_path(pol_b))
+        self.assertEqual(queue.read_global_pending(state_path), {})
+
+    def test_prestart_failure_clears_reservation_and_orphaned_start_reconciles(self):
+        base = (PKG / "config" / "machines" / "default.toml").read_text()
+        ra_old, ra_new, rb = str(self.root / "ra-pre"), str(self.root / "ra-moved"), str(self.root / "rb-pre")
+        m1, m2, link = self.root / "p1.toml", self.root / "p2.toml", self.root / "pcur.toml"
+        m1.write_text(base.replace("threads = 3", "threads = 1").replace('root = "~/zstack/acme/app"', f'root = "{ra_old}"')
+                      + f'\n[repos."acme/other"]\nclone = "~/work/other"\nroot = "{rb}"\nlabels = []\nunlabelled = false\n')
+        m2.write_text(base.replace("threads = 3", "threads = 1").replace('root = "~/zstack/acme/app"', f'root = "{ra_new}"')
+                      + f'\n[repos."acme/other"]\nclone = "~/work/other"\nroot = "{rb}"\nlabels = []\nunlabelled = false\n')
+        os.symlink(str(m1), link)
+        pol_a = json.loads(json.dumps(self.pol))
+        pol_a["host"]["root"] = ra_old
+        pol_a["run"].update(threads=1, global_cap=True, lost_min=10)
+        pol_a["_machine"] = {"file": str(link), "data": queue.validate_machine(queue.read_toml(str(link)))}
+        queue.add(pol_a, "a1", "do a1", 0)
+        with patch.object(queue, "active_threads", return_value=set()), \
+                patch.object(queue, "launch", side_effect=queue.PreStartRefused("git fetch origin failed")):
+            got_a = queue.step(pol_a)
+        self.assertEqual((got_a["launched"], got_a["waiting"]), (None, "git fetch origin failed"))
+        self.assertEqual(json.loads((self.root / "ra-pre" / "queue.json").read_text())["running"], {})
+        state_path = queue.global_state_path(queue.global_lock_path(pol_a))
+        self.assertEqual(queue.read_global_pending(state_path), {})
+        link.unlink()
+        os.symlink(str(m2), link)
+        pol_b = json.loads(json.dumps(self.pol))
+        pol_b["merge"]["repo"] = "acme/other"
+        pol_b["host"]["root"] = rb
+        pol_b["run"].update(threads=1, global_cap=True, lost_min=10)
+        pol_b["_machine"] = {"file": str(link), "data": queue.validate_machine(queue.read_toml(str(link)))}
+        queue.add(pol_b, "b1", "do b1", 0)
+        with patch.object(queue, "active_threads", return_value=set()), \
+                patch.object(queue, "launch", return_value=("t-b1", str(self.root / "wt-b1"))):
+            got_b = queue.step(pol_b)
+        self.assertEqual(got_b["launched"]["id"], "b1")
+        queue.write_global_pending(state_path, {
+            "dead-tok": {"root": os.path.realpath(ra_old), "id": "a-lost", "pid": 999999,
+                         "at": "2020-01-01T00:00:00.000Z", "clone": os.path.expanduser(pol_a["host"]["clone"])},
+        })
+        q_empty = {**{k: {} for k in queue.KEYS}, "done": []}
+        with patch.object(queue, "pid_alive", return_value=False):
+            with patch.object(queue, "t3", return_value="t3 down"):
+                self.assertIsNone(queue.all_tracked(pol_b, q_empty))
+            with patch.object(queue, "t3", return_value=[]):
+                self.assertEqual(queue.all_tracked(pol_b, q_empty), (set(), 0))
+            with patch.object(queue, "t3", return_value=[{"threadId": "t-live", "title": "a-lost",
+                                                          "createdAt": "2020-01-01T00:00:01.000Z", "status": "running"}]):
+                self.assertEqual(queue.all_tracked(pol_b, q_empty), ({"t-live"}, 0))
+        queue.write_global_pending(state_path, {
+            "fresh-tok": {"root": os.path.realpath(ra_old), "id": "a-fresh", "pid": 999999,
+                          "at": queue.now(ms=True), "clone": os.path.expanduser(pol_a["host"]["clone"])},
+        })
+        with patch.object(queue, "pid_alive", return_value=False), patch.object(queue, "t3", return_value=[]):
+            self.assertEqual(queue.all_tracked(pol_b, q_empty), (set(), 1))
 
     def test_heavy_running_handles_non_utf8_proc_comm(self):
         real_open = open
