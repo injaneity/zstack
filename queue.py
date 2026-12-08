@@ -966,8 +966,8 @@ def pending_entry_status(pol, rec, roots, configured_roots, t3_cache):
         return "tracked", tid
     if not tid and pid_alive(pid):
         return "pending", None
-    if r in configured_roots:
-        return ("pending", None) if it is not None else ("reclaim", None)
+    if r in configured_roots and it is not None:
+        return "pending", None
     if clone not in t3_cache:
         got = t3(pol, "list", "--project", clone)
         t3_cache[clone] = got if isinstance(got, list) else None

@@ -660,6 +660,14 @@ class Launch(Case):
             got_next = queue.step(pol_c)
         self.assertIsNone(got_next["launched"])
         self.assertEqual(got_next["waiting"], "cannot record machine reservation state, so no thread is launched")
+        unmarked = {k: {fk: fv for fk, fv in v.items() if fk != "thread"} for k, v in saved_fw.items()}
+        queue.write_global_pending(state_path, unmarked)
+        with patch.object(queue, "pid_alive", return_value=False), \
+                patch.object(queue, "active_threads", lambda p: set(live_ids)), \
+                patch.object(queue, "t3", lambda p, *a, **kw: list(t3_rows) if a and a[0] == "list" else {}):
+            got_unmarked = queue.step(pol_c)
+        self.assertIsNone(got_unmarked["launched"])
+        self.assertEqual(got_unmarked["waiting"], "cannot record machine reservation state, so no thread is launched")
 
     def test_prestart_failure_clears_reservation_and_orphaned_start_reconciles(self):
         base = (PKG / "config" / "machines" / "default.toml").read_text()
