@@ -30,7 +30,7 @@ Init ==
 
 Set(m, i, s) == q' = [q EXCEPT ![m][i] = s]
 Busy(m) == Cardinality({j \in Items : q[m][j] = "running"})
-TokenBusy(m) == Cardinality({j \in Items : q[m][j] = "running" \/ ((j \in pending \/ (j \in thread /\ j \notin idle)) /\ j \in Accepts[m])})
+TokenBusy(m) == Cardinality({j \in Items : q[m][j] = "running" \/ (j \in pending /\ j \in Accepts[m])})
 TotalBusy(m) == TokenBusy(m) + outside[m]
 drops == <<gone, lost, dropped, requeued, retried, broken, red>>
 work == <<pre, unread, up, full, outside, sibChecked, stalePol, pr, status, stale, merged, inq, drops, badMerge, okAtMerge>>
