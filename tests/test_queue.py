@@ -6,6 +6,7 @@ import re
 import sqlite3
 import subprocess
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -293,7 +294,7 @@ class Launch(Case):
         with patch.object(queue, "active_threads", return_value=None), patch.object(queue, "all_tracked", return_value=(set(), 0)), \
                 patch.object(queue, "heavy_running", return_value=[]):
             got = queue.step(self.pol)
-        self.assertEqual((got["launched"], got["waiting"]), (None, "T3 Code does not answer across all projects, so no thread is launched"))
+        self.assertEqual((got["launched"], got["waiting"]), (None, "cannot read active T3 threads across all projects, so no thread is launched"))
         with patch.object(queue, "active_threads", return_value={"other-1"}), patch.object(queue, "all_tracked", return_value=(set(), 0)), \
                 patch.object(queue, "heavy_running", return_value=[]):
             got = queue.step(self.pol)
@@ -324,7 +325,11 @@ class Launch(Case):
             subprocess.run(["git", "-C", str(clone), "worktree", "add", "-q", "-b", f"br-{name}", str(path), "main"], check=True)
         (wts["done"] / "target").mkdir()
         (wts["done"] / "target" / "blob").write_text("x")
+        (wts["dirty"] / "target").mkdir()
+        (wts["dirty"] / "target" / "keep").write_text("keep-ignored")
         (wts["dirty"] / "untracked.txt").write_text("keep")
+        (wts["ahead"] / "target").mkdir()
+        (wts["ahead"] / "target" / "keep").write_text("keep-ignored")
         (wts["ahead"] / "f.txt").write_text("new\n")
         subprocess.run(["git", "-C", str(wts["ahead"]), "commit", "-q", "-am", "local"], check=True)
         db = self.root / "statev2.sqlite"
@@ -354,6 +359,67 @@ class Launch(Case):
         self.assertFalse(wts["done"].exists())
         for keep in ("active", "dirty", "ahead", "human"):
             self.assertTrue(wts[keep].exists(), keep)
+        self.assertTrue((wts["dirty"] / "target" / "keep").exists())
+        self.assertTrue((wts["ahead"] / "target" / "keep").exists())
+
+    def test_active_threads_counts_running_delegates_skips_unregistered_siblings_and_fails_closed_on_bad_db(self):
+        db = self.root / "statev2.sqlite"
+        con = sqlite3.connect(str(db))
+        con.execute("CREATE TABLE projection_projects (project_id TEXT, workspace_root TEXT)")
+        con.execute("CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, project_id TEXT, deleted_at TEXT, archived_at TEXT)")
+        con.execute("CREATE TABLE orchestration_v2_projection_runs (thread_id TEXT, ordinal INT, status TEXT)")
+        con.execute("INSERT INTO projection_projects VALUES ('proj-a', '/tmp/a')")
+        con.execute("INSERT INTO orchestration_v2_projection_threads VALUES ('thread:delegated-task:1', 'proj-a', NULL, NULL)")
+        con.execute("INSERT INTO orchestration_v2_projection_runs VALUES ('thread:delegated-task:1', 1, 'running')")
+        con.commit()
+        con.close()
+        queried = []
+
+        def fake_t3(pol, *args, stdin=None):
+            queried.append(args)
+            return [] if args == ("list", "--project", "proj-a") else "No T3 Code project matches"
+        places = {"acme/app": {"clone": "/tmp/a", "root": str(self.root / "a")}, "acme/unreg": {"clone": "/tmp/unreg", "root": str(self.root / "u")}}
+        with patch.object(queue, "t3_db", return_value=str(db)), patch.object(queue, "t3", fake_t3), \
+                patch.object(queue, "machine_places", return_value=places):
+            got = queue.active_threads(self.pol)
+        self.assertEqual(got, {"thread:delegated-task:1"})
+        self.assertEqual(queried, [("list", "--project", "proj-a")])
+        bad_db = self.root / "bad.sqlite"
+        con = sqlite3.connect(str(bad_db))
+        con.execute("CREATE TABLE unrelated (x INT)")
+        con.commit()
+        con.close()
+        with patch.object(queue, "t3_db", return_value=str(bad_db)), patch.object(queue, "t3", fake_t3):
+            self.assertIsNone(queue.active_threads(self.pol))
+        with patch.object(queue, "t3_db", return_value=str(self.root / "missing.sqlite")), patch.object(queue, "t3", fake_t3):
+            self.assertIsNone(queue.active_threads(self.pol))
+
+    def test_global_cap_serializes_concurrent_sibling_repo_passes_with_machine_lock(self):
+        pol_a = json.loads(json.dumps(self.pol))
+        pol_b = json.loads(json.dumps(self.pol))
+        pol_a["host"]["root"], pol_b["host"]["root"] = str(self.root / "repo-a"), str(self.root / "repo-b")
+        pol_a["run"].update(threads=1, global_cap=True)
+        pol_b["run"].update(threads=1, global_cap=True)
+        queue.add(pol_a, "item-a", "do a", 0)
+        queue.add(pol_b, "item-b", "do b", 0)
+        places = {
+            "acme/a": {"clone": "/tmp/a", "root": pol_a["host"]["root"]},
+            "acme/b": {"clone": "/tmp/b", "root": pol_b["host"]["root"]},
+        }
+        barrier = threading.Barrier(2)
+        results = []
+
+        def run_one(pol):
+            barrier.wait()
+            results.append(queue.step(pol))
+        with patch.object(queue, "machine_places", return_value=places), patch.object(queue, "active_threads", return_value=set()):
+            threads = [threading.Thread(target=run_one, args=(p,)) for p in (pol_a, pol_b)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        launched = [r["launched"]["id"] for r in results if r["launched"]]
+        self.assertEqual(len(launched), 1, results)
 
     def test_host_probes_parse_meminfo_loadavg_and_proc_without_crashing(self):
         info = queue.mem_info()
@@ -650,6 +716,17 @@ class Approve(Case):
         self.assertEqual((got["launched"], got["waiting"]), (None, "the machine is above its load ceiling: load 6.25, at run.load_ceiling 6"))
         with patch.object(queue, "mem_info", return_value=healthy), patch.object(queue, "load_avg", return_value=2.0):
             self.assertEqual(queue.step(self.pol)["launched"]["id"], "b")
+
+    def test_a_t3_outage_during_reconcile_still_merges_an_approved_waiting_pr_and_keeps_unresolved_running_slots(self):
+        self.waiting()
+        queue.approve(self.pol, "a")
+        self.run_("r")
+        self.add("b")
+        self.t3_down = True
+        with self.assertRaisesRegex(queue.Refused, "T3 Code does not answer"):
+            queue.run_pass(self.pol)
+        self.assertEqual((sorted(self.file()["running"]), self.file()["waiting"], len(self.merges()), len(self.briefed)),
+                         (["r"], {}, 1, 2))
 
     def test_on_a_merge_queue_base_a_pass_queues_the_passed_head_keeps_it_in_flight_and_clears_it_once_merged(self):
         self.waiting()

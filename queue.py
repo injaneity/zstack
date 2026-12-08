@@ -798,45 +798,48 @@ def machine_places():
         return {}
 
 
-def t3_projects(pol):
-    clones = {}
-    for place in machine_places().values():
-        if isinstance(place, dict) and isinstance(place.get("clone"), str):
-            p = os.path.expanduser(place["clone"])
-            clones[os.path.realpath(p)] = p
-    own = os.path.expanduser(pol["host"]["clone"])
-    clones.setdefault(os.path.realpath(own), own)
+def active_threads(pol):
     db = t3_db()
     if not os.path.isfile(db):
-        return sorted(clones.values())
+        return None
     try:
         con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
         try:
-            rows = con.execute(
-                "SELECT DISTINCT p.project_id, p.workspace_root FROM projection_projects p "
-                "JOIN orchestration_v2_projection_threads t ON t.project_id = p.project_id "
-                "WHERE t.deleted_at IS NULL AND t.archived_at IS NULL"
-            ).fetchall()
+            projects = [
+                pid for (pid,) in con.execute(
+                    "SELECT DISTINCT p.project_id FROM projection_projects p "
+                    "JOIN orchestration_v2_projection_threads t ON t.project_id = p.project_id "
+                    "WHERE t.deleted_at IS NULL AND t.archived_at IS NULL"
+                ).fetchall() if pid
+            ]
+            db_active = {
+                tid for (tid,) in con.execute(
+                    "SELECT r.thread_id FROM orchestration_v2_projection_runs r "
+                    "JOIN (SELECT thread_id, MAX(ordinal) AS m FROM orchestration_v2_projection_runs GROUP BY thread_id) x "
+                    "ON x.thread_id = r.thread_id AND x.m = r.ordinal "
+                    "JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id "
+                    "WHERE t.deleted_at IS NULL AND r.status IN ('preparing', 'queued', 'starting', 'running')"
+                ).fetchall() if tid
+            }
         finally:
             con.close()
     except sqlite3.Error:
-        return sorted(clones.values())
-    seen_roots = {os.path.realpath(os.path.expanduser(r)) for _, r in rows if r}
-    targets = [pid for pid, _ in rows if pid]
-    for real, raw in sorted(clones.items()):
-        if real not in seen_roots:
-            targets.append(raw)
-    return targets
-
-
-def active_threads(pol):
-    found = set()
-    for target in t3_projects(pol):
+        return None
+    found = set(db_active)
+    for target in projects or [os.path.expanduser(pol["host"]["clone"])]:
         rows = t3(pol, "list", "--project", target)
         if not isinstance(rows, list):
             return None
         found |= {row["threadId"] for row in rows if isinstance(row, dict) and row.get("status") in ACTIVE and row.get("threadId")}
     return found
+
+
+def global_lock_path(pol):
+    roots = {os.path.realpath(root(pol))}
+    for place in machine_places().values():
+        if isinstance(place, dict) and isinstance(place.get("root"), str):
+            roots.add(os.path.realpath(os.path.expanduser(place["root"])))
+    return os.path.join(min(roots), "machine.lock")
 
 
 def all_tracked(pol, q):
@@ -868,7 +871,7 @@ def headroom(pol, q):
     if run.get("global_cap"):
         live = active_threads(pol)
         if live is None:
-            return "T3 Code does not answer across all projects, so no thread is launched"
+            return "cannot read active T3 threads across all projects, so no thread is launched"
         tracked, pending = all_tracked(pol, q)
         busy = len(live | tracked) + pending
         if live - tracked:
@@ -1012,7 +1015,14 @@ def step(pol):
                 q["running"][up["id"]]["task"] = q["tasks"][up["id"]]
         said = {"launched": None, "waiting": waiting, "cleared": cleared, "kept": kept, "skipped": skipped}
         return (up, said), bool(gone or up) or json.dumps(q, sort_keys=True) != was
-    up, out = locked(pol, intend)
+    if pol["run"].get("global_cap"):
+        lock_path = global_lock_path(pol)
+        os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+        with open(lock_path, "w") as mlock:
+            fcntl.flock(mlock, fcntl.LOCK_EX)
+            up, out = locked(pol, intend)
+    else:
+        up, out = locked(pol, intend)
     if not up:
         return out
     try:
@@ -1077,7 +1087,17 @@ def run_pass(pol):
         except OSError:
             raise Refused("another pass is running on this machine") from None
         out = {"released": [], "launched": [], "cleared": [], "kept": []}
-        for key, died in reconcile(pol):
+        try:
+            dead = reconcile(pol)
+        except Refused:
+            def settle_only(q):
+                was = json.dumps(q, sort_keys=True)
+                unresume(q)
+                settle(pol, q)
+                return None, json.dumps(q, sort_keys=True) != was
+            locked(pol, settle_only)
+            raise
+        for key, died in dead:
             try:
                 out["released"].append(release(pol, key, died=died))
             except Refused:
@@ -1717,9 +1737,11 @@ def prune_delegates(pol, q):
             continue
         if not path:
             continue
-        git("-C", path, "clean", "-Xfdq")
         dirty, ahead = git("-C", path, "status", "--porcelain"), git("-C", path, "rev-list", "-1", "HEAD", "--not", "--remotes")
-        if not (dirty[0] or ahead[0] or dirty[1].strip() or ahead[1].strip()) and not git("-C", clone, "worktree", "remove", path)[0]:
+        if dirty[0] or ahead[0] or dirty[1].strip() or ahead[1].strip():
+            continue
+        git("-C", path, "clean", "-Xfdq")
+        if not git("-C", clone, "worktree", "remove", path)[0]:
             pruned.append(path)
     return pruned
 
