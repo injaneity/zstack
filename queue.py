@@ -2,6 +2,7 @@
 import ctypes
 import fcntl
 import functools
+import hashlib
 import json
 import locale
 import math
@@ -309,7 +310,7 @@ def load(want=None):
             "merge": {"repo": name, **project["merge"]}, "repos": known,
             "host": {"clone": place["clone"], "root": root, "repos": [by[x.lower()] for x in machine["repos"]],
                      "labels": place["labels"], "unlabelled": place["unlabelled"], "all_labels": sorted(every)},
-            "_machine": {"file": mpath, "repos": pinned}}
+            "_machine": {"file": mpath, "repos": pinned, "run": dict(machine["run"])}}
 
 
 def keys(where, d, want, optional=()):
@@ -803,9 +804,13 @@ def machine_places(pol=None):
     pinned = (pol or {}).get("_machine")
     try:
         if isinstance(pinned, dict) and isinstance(pinned.get("file"), str) and isinstance(pinned.get("repos"), dict):
-            live = validate_machine(read_toml(pinned["file"]))["repos"]
-            seen = {k: {"clone": v["clone"], "root": v["root"]} for k, v in live.items()}
-            return seen if seen == pinned["repos"] else None
+            live = validate_machine(read_toml(pinned["file"]))
+            seen = {k: {"clone": v["clone"], "root": v["root"]} for k, v in live["repos"].items()}
+            if seen != pinned["repos"]:
+                return None
+            if isinstance(pinned.get("run"), dict) and live["run"] != pinned["run"]:
+                return None
+            return seen
         places = validate_machine(read_toml(machine_file())).get("repos")
         return places if isinstance(places, dict) else None
     except Refused:
@@ -851,14 +856,19 @@ def active_threads(pol):
 
 
 def global_lock_path(pol):
-    places = machine_places(pol)
-    if places is None:
+    if machine_places(pol) is None:
         return None
-    roots = {os.path.realpath(root(pol))}
-    for place in places.values():
-        if isinstance(place, dict) and isinstance(place.get("root"), str):
-            roots.add(os.path.realpath(os.path.expanduser(place["root"])))
-    return os.path.join(min(roots), "machine.lock")
+    pinned = (pol or {}).get("_machine")
+    if isinstance(pinned, dict) and isinstance(pinned.get("file"), str):
+        key = os.path.realpath(pinned["file"])
+    else:
+        try:
+            key = os.path.realpath(machine_file())
+        except Refused:
+            return None
+    base = os.path.expanduser("~/.cache/zstack")
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+    return os.path.join(base, f"machine-{digest}.lock")
 
 
 def all_tracked(pol, q):
@@ -1042,6 +1052,8 @@ def step(pol):
         unresume(q)
         cleared, kept = settle(pol, q)
         up, waiting, skipped, listed_ids = first(pol, q)
+        if up and pol["run"].get("global_cap") and machine_places(pol) is None:
+            up, waiting = None, "the machine config changed during the pass, so no thread is launched"
         gone = [d for d in q["done"] if listed_ids is not None and d not in listed_ids]
         q["done"] = [d for d in q["done"] if d not in gone]
         if up:

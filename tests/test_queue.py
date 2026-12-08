@@ -453,10 +453,15 @@ class Launch(Case):
         mfile.write_text(base.replace('root = "~/zstack/acme/app"', f'root = "{self.root / "r1"}"'))
         pol = json.loads(json.dumps(self.pol))
         pol["host"]["root"] = str(self.root / "r1")
-        pol["run"].update(threads=1, global_cap=True)
-        pol["_machine"] = {"file": str(mfile), "repos": {"acme/app": {"clone": "~/work/app", "root": str(self.root / "r1")}}}
+        pol["run"].update(threads=3, global_cap=True)
+        pol["_machine"] = {"file": str(mfile), "repos": {"acme/app": {"clone": "~/work/app", "root": str(self.root / "r1")}},
+                           "run": {k: v for k, v in pol["run"].items() if k != "global_cap"}}
         queue.add(pol, "a", "do a", 0)
         want = "cannot lock the machine queue across sibling repos, so no thread is launched"
+        mfile.write_text(base.replace("threads = 3", "threads = 1").replace('root = "~/zstack/acme/app"', f'root = "{self.root / "r1"}"'))
+        with patch.object(queue, "active_threads", return_value=set()):
+            got = queue.step(pol)
+        self.assertEqual((got["launched"], got["waiting"]), (None, want))
         mfile.write_text(base.replace('root = "~/zstack/acme/app"', f'root = "{self.root / "r2"}"'))
         with patch.object(queue, "active_threads", return_value=set()):
             got = queue.step(pol)
@@ -470,25 +475,54 @@ class Launch(Case):
             got = queue.step(pol)
         self.assertEqual((got["launched"], got["waiting"]), (None, want))
 
-    def test_inaccessible_first_sibling_root_still_settles_locally_without_launching(self):
-        first = self.root / "00-inaccessible"
+    def test_inaccessible_machine_lock_still_settles_locally_without_launching(self):
+        blocked_dir = self.root / "00-inaccessible"
         mine = self.root / "99-mine"
-        first.mkdir()
+        blocked_dir.mkdir()
         mine.mkdir()
         self.pol["host"]["root"] = str(mine)
         self.pol["run"].update(threads=1, global_cap=True)
         self.add("a")
-        places = {"acme/first": {"clone": "/tmp/f", "root": str(first)}, "acme/mine": {"clone": "/tmp/m", "root": str(mine)}}
-        os.chmod(first, 0)
-        self.addCleanup(lambda: os.chmod(first, 0o700))
+        os.chmod(blocked_dir, 0)
+        self.addCleanup(lambda: os.chmod(blocked_dir, 0o700))
         if os.geteuid() != 0:
-            with patch.object(queue, "machine_places", return_value=places), patch.object(queue, "active_threads", return_value=set()), \
+            with patch.object(queue, "global_lock_path", return_value=str(blocked_dir / "machine.lock")), \
+                    patch.object(queue, "active_threads", return_value=set()), \
                     patch.object(queue, "settle", return_value=([{"id": "done", "why": "merged"}], [])) as mock_settle:
                 got = queue.step(self.pol)
             self.assertEqual(mock_settle.call_count, 1)
             self.assertEqual((got["launched"], got["cleared"]), (None, [{"id": "done", "why": "merged"}]))
             self.assertEqual(got["waiting"], "cannot lock the machine queue across sibling repos, so no thread is launched")
-        os.chmod(first, 0o700)
+        os.chmod(blocked_dir, 0o700)
+
+    def test_mid_pass_machine_config_edit_blocks_reservation_and_keeps_same_lock_path(self):
+        mfile = self.root / "box.toml"
+        base = (PKG / "config" / "machines" / "default.toml").read_text()
+        r1 = str(self.root / "r1")
+        mfile.write_text(base.replace('root = "~/zstack/acme/app"', f'root = "{r1}"'))
+        pol = json.loads(json.dumps(self.pol))
+        pol["host"]["root"] = r1
+        pol["run"].update(threads=3, global_cap=True)
+        pol["_machine"] = {"file": str(mfile), "repos": {"acme/app": {"clone": "~/work/app", "root": r1}},
+                           "run": {k: v for k, v in pol["run"].items() if k != "global_cap"}}
+        queue.add(pol, "a", "do a", 0)
+        lock_before = queue.global_lock_path(pol)
+        orig_work = queue.work
+
+        def mutate_then_work(p, q):
+            mfile.write_text(base.replace("threads = 3", "threads = 1").replace('root = "~/zstack/acme/app"', f'root = "{r1}"'))
+            return orig_work(p, q)
+        with patch.object(queue, "active_threads", return_value=set()), patch.object(queue, "work", mutate_then_work):
+            got = queue.step(pol)
+        self.assertEqual((got["launched"], got["waiting"]),
+                         (None, "the machine config changed during the pass, so no thread is launched"))
+        pol2 = json.loads(json.dumps(pol))
+        pol2["_machine"] = {"file": str(mfile), "repos": {"acme/app": {"clone": "~/work/app", "root": r1},
+                                                          "acme/aaa": {"clone": "~/work/aaa", "root": str(self.root / "00-aaa")}},
+                            "run": {**pol["_machine"]["run"], "threads": 1}}
+        mfile.write_text(base.replace("threads = 3", "threads = 1").replace('root = "~/zstack/acme/app"', f'root = "{r1}"')
+                         + f'\n[repos."acme/aaa"]\nclone = "~/work/aaa"\nroot = "{self.root / "00-aaa"}"\nlabels = []\nunlabelled = false\n')
+        self.assertEqual(queue.global_lock_path(pol2), lock_before)
 
     def test_heavy_running_handles_non_utf8_proc_comm(self):
         real_open = open
