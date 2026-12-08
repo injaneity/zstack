@@ -4,11 +4,13 @@ import fcntl
 import functools
 import json
 import locale
+import math
 import os
 import re
 import shlex
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -90,6 +92,18 @@ def pos_int(v):
     return type(v) is int and v > 0
 
 
+def nonneg_int(v):
+    return type(v) is int and v >= 0
+
+
+def pos_num(v):
+    return type(v) in (int, float) and math.isfinite(v) and v > 0
+
+
+def bool_val(v):
+    return type(v) is bool
+
+
 def seat(v):
     return isinstance(v, dict) and set(v) == {"provider", "model"} and all(isinstance(x, str) and x.strip() for x in v.values())
 
@@ -125,6 +139,18 @@ MACHINE = {
             "disk_floor_gb": (pos_int, "a positive integer")},
     "wake": {"url": (lambda v: text(v) and v.startswith("https://"), "an https URL"), "key_file": PATHISH},
 }
+MACHINE_OPT = {
+    "run": {
+        "mem_floor_gb": (pos_int, "a positive integer"),
+        "swap_ceiling_pct": (lambda v: pos_int(v) and v <= 100, "an integer from 1 to 100"),
+        "load_ceiling": (pos_num, "a positive number"),
+        "heavy_procs": (names, "a list of distinct process names"),
+        "heavy_reserve": (nonneg_int, "a non-negative integer"),
+        "global_cap": (bool_val, "true or false"),
+        "other_reserve": (nonneg_int, "a non-negative integer"),
+        "prune_delegates": (bool_val, "true or false"),
+    },
+}
 PLACE = {"clone": PATHISH, "root": PATHISH, "labels": (names, "a list of distinct label names"),
          "unlabelled": (lambda v: type(v) is bool, "true or false")}
 REPO = {
@@ -150,7 +176,7 @@ REPO = {
 }
 
 
-def sections(where, data, schema, extra=(), optional=()):
+def sections(where, data, schema, extra=(), optional=(), opt_keys=None):
     if type(data.get("schema")) is not int or data["schema"] != 1:
         raise Refused(f"{where}: schema must be 1, not {data.get('schema')!r}")
     for key in data.keys() - schema.keys() - {"schema", *extra}:
@@ -161,22 +187,26 @@ def sections(where, data, schema, extra=(), optional=()):
             continue
         if not isinstance(sec, dict) or not sec:
             raise Refused(f"[{name}] is missing or empty")
-        table(name, sec, spec)
+        table(name, sec, spec, (opt_keys or {}).get(name))
     return data
 
 
-def table(name, sec, spec):
-    for k in sec.keys() - spec.keys():
+def table(name, sec, spec, opt=None):
+    opt = opt or {}
+    for k in sec.keys() - spec.keys() - opt.keys():
         raise Refused(f"unknown key {name}.{k}")
     for k, (check, want) in spec.items():
         if k not in sec:
             raise Refused(f"missing {name}.{k}")
         if not check(sec[k]):
             raise Refused(f"{name}.{k} must be {want}, not {sec[k]!r}")
+    for k, (check, want) in opt.items():
+        if k in sec and not check(sec[k]):
+            raise Refused(f"{name}.{k} must be {want}, not {sec[k]!r}")
 
 
 def validate_machine(data):
-    sections("machine", data, MACHINE, extra=("repos",))
+    sections("machine", data, MACHINE, extra=("repos",), opt_keys=MACHINE_OPT)
     places = data.get("repos")
     if not isinstance(places, dict) or not places:
         raise Refused("[repos] is missing or empty: this machine works on no repo")
@@ -668,6 +698,11 @@ def rank(labels):
     return 100 if "urgent" in labels else 0
 
 
+ACTIVE = ("preparing", "queued", "starting", "running")
+TERMINAL = ("completed", "failed", "interrupted", "cancelled", "rolled_back")
+INTERPRETERS = ("python", "python3", "node", "bun")
+
+
 def disk_free(path):
     try:
         return shutil.disk_usage(path).free
@@ -677,18 +712,198 @@ def disk_free(path):
 
 def below_floor(pol, q):
     trees = sorted({it["worktree"] for part in ("running", "waiting") for it in q[part].values() if it.get("worktree")})
-    free, at = min(((f, p) for p in [os.path.expanduser(pol["host"]["clone"]), *trees] if (f := disk_free(p)) is not None), default=(None, None))
+    paths = [os.path.expanduser(pol["host"]["clone"]), root(pol), *trees]
+    free, at = min(((f, p) for p in paths if (f := disk_free(p)) is not None), default=(None, None))
     floor = pol["run"]["disk_floor_gb"]
     if free is not None and free < floor * 2**30:
         return f"the machine is below its disk floor: {free // 2**30}G free at {at}, under run.disk_floor_gb {floor}"
     return None
 
 
-def first(pol, q):
-    if len(q["running"]) >= pol["run"]["threads"]:
-        return None, "the machine is at its thread cap", {}, None
+def mem_info():
+    raw = read_text("/proc/meminfo")
+    if not raw:
+        return None
+    vals = {}
+    for line in raw.splitlines():
+        if ":" not in line:
+            continue
+        k, rest = line.split(":", 1)
+        parts = rest.split()
+        if parts and parts[0].isdigit():
+            vals[k] = int(parts[0]) * 1024
+    if "MemTotal" not in vals:
+        return None
+    return {
+        "total": vals["MemTotal"],
+        "available": vals.get("MemAvailable", vals.get("MemFree")),
+        "swap_total": vals.get("SwapTotal", 0),
+        "swap_free": vals.get("SwapFree", 0),
+    }
+
+
+def load_avg():
+    try:
+        return os.getloadavg()[0]
+    except (OSError, AttributeError):
+        return None
+
+
+def heavy_running(patterns):
+    if not patterns or not os.path.isdir("/proc"):
+        return []
+    skip_pids = {str(os.getpid()), str(os.getppid())}
+    need = [(p, p.lower()) for p in patterns]
+    hits = set()
+    try:
+        pids = os.listdir("/proc")
+    except OSError:
+        return []
+    for pid in pids:
+        if not pid.isdigit() or pid in skip_pids:
+            continue
+        base = os.path.join("/proc", pid)
+        comm = (read_text(os.path.join(base, "comm")) or "").strip().lower()
+        try:
+            with open(os.path.join(base, "cmdline"), "rb") as f:
+                args = [x.decode("utf-8", "replace") for x in f.read().split(b"\x00") if x]
+        except OSError:
+            args = []
+        names_seen = [comm] if comm else []
+        if args:
+            prog = os.path.basename(args[0]).lower()
+            names_seen.append(prog)
+            if any(prog == x or prog.startswith(x + ".") for x in INTERPRETERS):
+                i = 1
+                while i < len(args) and args[i].startswith("-"):
+                    i += 2 if args[i] in ("-c", "-e", "-m", "-p", "--eval", "--print") else 1
+                if i < len(args):
+                    names_seen.append(os.path.basename(args[i]).lower())
+        for raw, low in need:
+            if any(low in n for n in names_seen):
+                hits.add(raw)
+    return sorted(hits)
+
+
+def t3_db():
+    home = os.path.expanduser(os.environ.get("T3CODE_HOME") or "~/.t3")
+    return os.path.join(home, "userdata", "statev2.sqlite")
+
+
+def machine_places():
+    try:
+        places = read_toml(machine_file()).get("repos")
+        return places if isinstance(places, dict) else {}
+    except Refused:
+        return {}
+
+
+def t3_projects(pol):
+    clones = {}
+    for place in machine_places().values():
+        if isinstance(place, dict) and isinstance(place.get("clone"), str):
+            p = os.path.expanduser(place["clone"])
+            clones[os.path.realpath(p)] = p
+    own = os.path.expanduser(pol["host"]["clone"])
+    clones.setdefault(os.path.realpath(own), own)
+    db = t3_db()
+    if not os.path.isfile(db):
+        return sorted(clones.values())
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        try:
+            rows = con.execute(
+                "SELECT DISTINCT p.project_id, p.workspace_root FROM projection_projects p "
+                "JOIN orchestration_v2_projection_threads t ON t.project_id = p.project_id "
+                "WHERE t.deleted_at IS NULL AND t.archived_at IS NULL"
+            ).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return sorted(clones.values())
+    seen_roots = {os.path.realpath(os.path.expanduser(r)) for _, r in rows if r}
+    targets = [pid for pid, _ in rows if pid]
+    for real, raw in sorted(clones.items()):
+        if real not in seen_roots:
+            targets.append(raw)
+    return targets
+
+
+def active_threads(pol):
+    found = set()
+    for target in t3_projects(pol):
+        rows = t3(pol, "list", "--project", target)
+        if not isinstance(rows, list):
+            return None
+        found |= {row["threadId"] for row in rows if isinstance(row, dict) and row.get("status") in ACTIVE and row.get("threadId")}
+    return found
+
+
+def all_tracked(pol, q):
+    tracked = {it["thread"] for it in q["running"].values() if it.get("thread")}
+    pending = sum(not it.get("thread") for it in q["running"].values())
+    mine = os.path.realpath(root(pol))
+    for place in machine_places().values():
+        if not isinstance(place, dict) or not isinstance(place.get("root"), str):
+            continue
+        other = os.path.realpath(os.path.expanduser(place["root"]))
+        if other == mine:
+            continue
+        raw = read_text(os.path.join(other, "queue.json"))
+        if not raw:
+            continue
+        try:
+            running = json.loads(raw).get("running") or {}
+        except (ValueError, AttributeError):
+            continue
+        if isinstance(running, dict):
+            tracked |= {it["thread"] for it in running.values() if isinstance(it, dict) and it.get("thread")}
+            pending += sum(isinstance(it, dict) and not it.get("thread") for it in running.values())
+    return tracked, pending
+
+
+def headroom(pol, q):
+    run = pol["run"]
+    cap, reserve = run["threads"], 0
+    if run.get("global_cap"):
+        live = active_threads(pol)
+        if live is None:
+            return "T3 Code does not answer across all projects, so no thread is launched"
+        tracked, pending = all_tracked(pol, q)
+        busy = len(live | tracked) + pending
+        if live - tracked:
+            reserve += run.get("other_reserve", 0)
+    else:
+        busy = len(q["running"])
+    heavy = heavy_running(run.get("heavy_procs") or ())
+    if heavy:
+        reserve += run.get("heavy_reserve", 1)
+    eff = max(0, cap - reserve)
+    if busy >= eff:
+        if not reserve and busy == len(q["running"]):
+            return "the machine is at its thread cap"
+        note = f" (heavy: {', '.join(heavy)})" if heavy else ""
+        extra = f", reserve {reserve}{note}" if reserve else ""
+        return f"the machine is at its thread cap: {busy} active{extra}, cap {cap}"
     if low := below_floor(pol, q):
-        return None, low, {}, None
+        return low
+    info = mem_info() if (run.get("mem_floor_gb") or run.get("swap_ceiling_pct")) else None
+    if (floor := run.get("mem_floor_gb")) and info and info.get("available") is not None and info["available"] < floor * 2**30:
+        total = (info.get("total") or 0) // 2**30
+        return f"the machine is below its memory floor: {info['available'] // 2**30}G available of {total}G total, under run.mem_floor_gb {floor}"
+    if (ceil := run.get("swap_ceiling_pct")) and info and info.get("swap_total"):
+        used = info["swap_total"] - info.get("swap_free", 0)
+        if used * 100 >= ceil * info["swap_total"]:
+            pct = (used * 100) // info["swap_total"]
+            return f"the machine is above its swap ceiling: {pct}% swap used, at run.swap_ceiling_pct {ceil}"
+    if (ceil := run.get("load_ceiling")) and (load := load_avg()) is not None and load >= ceil:
+        return f"the machine is above its load ceiling: load {load:.2f}, at run.load_ceiling {ceil}"
+    return None
+
+
+def first(pol, q):
+    if why := headroom(pol, q):
+        return None, why, {}, None
     ready, skipped, errors, listed_ids = work(pol, q)
     if errors:
         return None, errors[0], skipped, None
@@ -1451,11 +1666,70 @@ def unresume(q):
             del q["tasks"][key]
 
 
+def delegate_worktrees():
+    db = t3_db()
+    if not os.path.isfile(db):
+        return []
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        try:
+            runs = dict(con.execute(
+                "SELECT r.thread_id, r.status FROM orchestration_v2_projection_runs r "
+                "JOIN (SELECT thread_id, MAX(ordinal) AS m FROM orchestration_v2_projection_runs GROUP BY thread_id) x "
+                "ON x.thread_id = r.thread_id AND x.m = r.ordinal"
+            ))
+            rows = con.execute("SELECT thread_id, payload_json FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL").fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return []
+    by_wt = {}
+    for tid, payload in rows:
+        try:
+            wt = (json.loads(payload) if payload else {}).get("worktreePath")
+        except (ValueError, AttributeError):
+            wt = None
+        if wt:
+            by_wt.setdefault(os.path.realpath(os.path.expanduser(wt)), []).append((tid, runs.get(tid)))
+    return sorted(
+        wt for wt, entries in by_wt.items()
+        if entries and all(tid.startswith("thread:delegated-task:") and st in TERMINAL for tid, st in entries)
+    )
+
+
+def prune_delegates(pol, q):
+    if not pol["run"].get("prune_delegates"):
+        return []
+    held = set()
+    for part in ("running", "waiting", "tasks"):
+        for it in q[part].values():
+            if it.get("worktree"):
+                held.add(os.path.realpath(os.path.expanduser(it["worktree"])))
+            for k in it.get("kept") or ():
+                held.add(os.path.realpath(os.path.expanduser(k)))
+    pruned = []
+    for wt in delegate_worktrees():
+        if wt in held:
+            continue
+        try:
+            clone, path = listed(pol, wt)
+        except Refused:
+            continue
+        if not path:
+            continue
+        git("-C", path, "clean", "-Xfdq")
+        dirty, ahead = git("-C", path, "status", "--porcelain"), git("-C", path, "rev-list", "-1", "HEAD", "--not", "--remotes")
+        if not (dirty[0] or ahead[0] or dirty[1].strip() or ahead[1].strip()) and not git("-C", clone, "worktree", "remove", path)[0]:
+            pruned.append(path)
+    return pruned
+
+
 def settle(pol, q):
     cleared, kept = [], []
     for key in sorted(q["waiting"]):
         state, why = outcome(pol, q, key, merge=True)
         (kept if state == "waiting" else cleared).append({"id": key, "why": why})
+    prune_delegates(pol, q)
     return cleared, kept
 
 

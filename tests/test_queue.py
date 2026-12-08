@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -285,6 +286,84 @@ class Launch(Case):
     def test_free_space_is_read_from_the_filesystem_and_a_missing_path_has_none(self):
         self.assertEqual((DISK(str(self.root)) > 0, DISK(str(self.root / "gone"))), (True, None))
 
+    def test_global_cap_counts_other_project_threads_reserves_headroom_and_fails_closed(self):
+        self.pol["run"].update(threads=2, global_cap=True, other_reserve=1, heavy_procs=["chrome", "cargo"], heavy_reserve=1)
+        self.add("a")
+        self.add("b")
+        with patch.object(queue, "active_threads", return_value=None), patch.object(queue, "all_tracked", return_value=(set(), 0)), \
+                patch.object(queue, "heavy_running", return_value=[]):
+            got = queue.step(self.pol)
+        self.assertEqual((got["launched"], got["waiting"]), (None, "T3 Code does not answer across all projects, so no thread is launched"))
+        with patch.object(queue, "active_threads", return_value={"other-1"}), patch.object(queue, "all_tracked", return_value=(set(), 0)), \
+                patch.object(queue, "heavy_running", return_value=[]):
+            got = queue.step(self.pol)
+        self.assertEqual((got["launched"], got["waiting"]), (None, "the machine is at its thread cap: 1 active, reserve 1, cap 2"))
+        with patch.object(queue, "active_threads", return_value={"t-own"}), patch.object(queue, "all_tracked", return_value=({"t-own"}, 0)), \
+                patch.object(queue, "heavy_running", return_value=["chrome"]):
+            got = queue.step(self.pol)
+        self.assertEqual((got["launched"], got["waiting"]), (None, "the machine is at its thread cap: 1 active, reserve 1 (heavy: chrome), cap 2"))
+        with patch.object(queue, "active_threads", return_value={"t-sib"}), patch.object(queue, "all_tracked", return_value=({"t-sib"}, 0)), \
+                patch.object(queue, "heavy_running", return_value=[]):
+            self.assertEqual(queue.step(self.pol)["launched"]["id"], "a")
+
+    def test_prune_delegates_removes_only_finished_clean_delegate_worktrees_even_below_disk_floor(self):
+        clone = self.root / "clone"
+        remote = self.root / "remote.git"
+        subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(clone)], check=True)
+        subprocess.run(["git", "-C", str(clone), "config", "--local", "user.email", "dev@example.com"], check=True)
+        subprocess.run(["git", "-C", str(clone), "config", "--local", "user.name", "Dev"], check=True)
+        (clone / ".gitignore").write_text("target/\n")
+        (clone / "f.txt").write_text("hi\n")
+        subprocess.run(["git", "-C", str(clone), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(clone), "commit", "-q", "-m", "init"], check=True)
+        subprocess.run(["git", "-C", str(clone), "remote", "add", "origin", str(remote)], check=True)
+        subprocess.run(["git", "-C", str(clone), "push", "-q", "-u", "origin", "main"], check=True)
+        wts = {name: self.root / f"wt-{name}" for name in ("done", "active", "dirty", "ahead", "human")}
+        for name, path in wts.items():
+            subprocess.run(["git", "-C", str(clone), "worktree", "add", "-q", "-b", f"br-{name}", str(path), "main"], check=True)
+        (wts["done"] / "target").mkdir()
+        (wts["done"] / "target" / "blob").write_text("x")
+        (wts["dirty"] / "untracked.txt").write_text("keep")
+        (wts["ahead"] / "f.txt").write_text("new\n")
+        subprocess.run(["git", "-C", str(wts["ahead"]), "commit", "-q", "-am", "local"], check=True)
+        db = self.root / "statev2.sqlite"
+        con = sqlite3.connect(str(db))
+        con.execute("CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, deleted_at TEXT, payload_json TEXT)")
+        con.execute("CREATE TABLE orchestration_v2_projection_runs (thread_id TEXT, ordinal INT, status TEXT)")
+        rows = [
+            ("thread:delegated-task:done", wts["done"], "completed"),
+            ("thread:delegated-task:active", wts["active"], "running"),
+            ("thread:delegated-task:dirty", wts["dirty"], "completed"),
+            ("thread:delegated-task:ahead", wts["ahead"], "completed"),
+            ("regular-thread", wts["human"], "completed"),
+        ]
+        for tid, path, st in rows:
+            con.execute("INSERT INTO orchestration_v2_projection_threads VALUES (?, NULL, ?)", (tid, json.dumps({"worktreePath": str(path)})))
+            con.execute("INSERT INTO orchestration_v2_projection_runs VALUES (?, 1, ?)", (tid, st))
+        con.commit()
+        con.close()
+        self.pol["host"]["clone"] = str(clone)
+        self.pol["run"]["prune_delegates"] = True
+        self.free = {str(clone): 0}
+        self.add("b")
+        with patch.object(queue, "t3_db", return_value=str(db)):
+            got = queue.step(self.pol)
+        self.assertIsNone(got["launched"])
+        self.assertIn("below its disk floor", got["waiting"])
+        self.assertFalse(wts["done"].exists())
+        for keep in ("active", "dirty", "ahead", "human"):
+            self.assertTrue(wts[keep].exists(), keep)
+
+    def test_host_probes_parse_meminfo_loadavg_and_proc_without_crashing(self):
+        info = queue.mem_info()
+        if os.path.isfile("/proc/meminfo"):
+            self.assertGreater(info["total"], 0)
+            self.assertIsNotNone(info["available"])
+        self.assertIsNotNone(queue.load_avg())
+        self.assertEqual(queue.heavy_running([]), [])
+        self.assertEqual(queue.heavy_running(["definitely-not-a-real-binary-xyz123"]), [])
+
     def test_an_item_is_recorded_before_its_thread_starts_and_a_start_that_failed_is_launched_again(self):
         self.add("a")
         seen = []
@@ -549,6 +628,28 @@ class Approve(Case):
         got = queue.step(self.pol)
         self.assertEqual((got["cleared"], got["launched"], len(self.merges())), ([{"id": "a", "why": "PR 40 merged"}], None, 1))
         self.assertTrue(got["waiting"].startswith("the machine is below its disk floor: 0G free at "), got["waiting"])
+
+    def test_nothing_is_launched_when_memory_swap_or_load_exceeds_headroom_while_settle_still_runs(self):
+        self.pol["run"].update(threads=5, mem_floor_gb=4, swap_ceiling_pct=50, load_ceiling=6)
+        self.waiting()
+        queue.approve(self.pol, "a")
+        self.add("b")
+        low_mem = {"total": 16 * 2**30, "available": 3 * 2**30, "swap_total": 4 * 2**30, "swap_free": 4 * 2**30}
+        high_swap = {"total": 16 * 2**30, "available": 10 * 2**30, "swap_total": 4 * 2**30, "swap_free": 2 * 2**30}
+        healthy = {"total": 16 * 2**30, "available": 10 * 2**30, "swap_total": 4 * 2**30, "swap_free": 3 * 2**30}
+        with patch.object(queue, "mem_info", return_value=low_mem), patch.object(queue, "load_avg", return_value=1.0):
+            got = queue.step(self.pol)
+        self.assertEqual((got["cleared"], got["launched"], len(self.merges())), ([{"id": "a", "why": "PR 40 merged"}], None, 1))
+        self.assertEqual(got["waiting"], "the machine is below its memory floor: 3G available of 16G total, under run.mem_floor_gb 4")
+        with patch.object(queue, "mem_info", return_value=high_swap), patch.object(queue, "load_avg", return_value=1.0):
+            got = queue.step(self.pol)
+        self.assertEqual((got["launched"], got["waiting"]),
+                         (None, "the machine is above its swap ceiling: 50% swap used, at run.swap_ceiling_pct 50"))
+        with patch.object(queue, "mem_info", return_value=healthy), patch.object(queue, "load_avg", return_value=6.25):
+            got = queue.step(self.pol)
+        self.assertEqual((got["launched"], got["waiting"]), (None, "the machine is above its load ceiling: load 6.25, at run.load_ceiling 6"))
+        with patch.object(queue, "mem_info", return_value=healthy), patch.object(queue, "load_avg", return_value=2.0):
+            self.assertEqual(queue.step(self.pol)["launched"]["id"], "b")
 
     def test_on_a_merge_queue_base_a_pass_queues_the_passed_head_keeps_it_in_flight_and_clears_it_once_merged(self):
         self.waiting()
