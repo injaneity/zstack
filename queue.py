@@ -2,19 +2,23 @@
 import ctypes
 import fcntl
 import functools
+import hashlib
 import json
 import locale
+import math
 import os
 import re
 import shlex
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
 from collections import Counter
 from datetime import datetime, timezone
 
@@ -78,6 +82,10 @@ class Refused(Exception):
     pass
 
 
+class PreStartRefused(Refused):
+    pass
+
+
 class Unfinished(Exception):
     pass
 
@@ -88,6 +96,18 @@ def text(v):
 
 def pos_int(v):
     return type(v) is int and v > 0
+
+
+def nonneg_int(v):
+    return type(v) is int and v >= 0
+
+
+def pos_num(v):
+    return type(v) in (int, float) and math.isfinite(v) and v > 0
+
+
+def bool_val(v):
+    return type(v) is bool
 
 
 def seat(v):
@@ -125,6 +145,18 @@ MACHINE = {
             "disk_floor_gb": (pos_int, "a positive integer")},
     "wake": {"url": (lambda v: text(v) and v.startswith("https://"), "an https URL"), "key_file": PATHISH},
 }
+MACHINE_OPT = {
+    "run": {
+        "mem_floor_gb": (pos_int, "a positive integer"),
+        "swap_ceiling_pct": (lambda v: pos_int(v) and v <= 100, "an integer from 1 to 100"),
+        "load_ceiling": (pos_num, "a positive number"),
+        "heavy_procs": (names, "a list of distinct process names"),
+        "heavy_reserve": (nonneg_int, "a non-negative integer"),
+        "global_cap": (bool_val, "true or false"),
+        "other_reserve": (nonneg_int, "a non-negative integer"),
+        "prune_delegates": (bool_val, "true or false"),
+    },
+}
 PLACE = {"clone": PATHISH, "root": PATHISH, "labels": (names, "a list of distinct label names"),
          "unlabelled": (lambda v: type(v) is bool, "true or false")}
 REPO = {
@@ -150,7 +182,7 @@ REPO = {
 }
 
 
-def sections(where, data, schema, extra=(), optional=()):
+def sections(where, data, schema, extra=(), optional=(), opt_keys=None):
     if type(data.get("schema")) is not int or data["schema"] != 1:
         raise Refused(f"{where}: schema must be 1, not {data.get('schema')!r}")
     for key in data.keys() - schema.keys() - {"schema", *extra}:
@@ -161,22 +193,26 @@ def sections(where, data, schema, extra=(), optional=()):
             continue
         if not isinstance(sec, dict) or not sec:
             raise Refused(f"[{name}] is missing or empty")
-        table(name, sec, spec)
+        table(name, sec, spec, (opt_keys or {}).get(name))
     return data
 
 
-def table(name, sec, spec):
-    for k in sec.keys() - spec.keys():
+def table(name, sec, spec, opt=None):
+    opt = opt or {}
+    for k in sec.keys() - spec.keys() - opt.keys():
         raise Refused(f"unknown key {name}.{k}")
     for k, (check, want) in spec.items():
         if k not in sec:
             raise Refused(f"missing {name}.{k}")
         if not check(sec[k]):
             raise Refused(f"{name}.{k} must be {want}, not {sec[k]!r}")
+    for k, (check, want) in opt.items():
+        if k in sec and not check(sec[k]):
+            raise Refused(f"{name}.{k} must be {want}, not {sec[k]!r}")
 
 
 def validate_machine(data):
-    sections("machine", data, MACHINE, extra=("repos",))
+    sections("machine", data, MACHINE, extra=("repos",), opt_keys=MACHINE_OPT)
     places = data.get("repos")
     if not isinstance(places, dict) or not places:
         raise Refused("[repos] is missing or empty: this machine works on no repo")
@@ -203,7 +239,7 @@ def read_toml(path):
             return tomllib.load(f)
     except OSError as e:
         raise Refused(f"cannot read {path}: {e.strerror}") from None
-    except tomllib.TOMLDecodeError as e:
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
         raise Refused(f"{path} is not TOML: {e}") from None
 
 
@@ -248,14 +284,15 @@ def pick(here, want=None):
 
 
 def load(want=None):
-    machine, known = validate_machine(read_toml(machine_file())), repos()
+    mpath = machine_file()
+    machine, known = validate_machine(read_toml(mpath)), repos()
     by = {x.lower(): x for x in known}
     if lost := [x for x in machine["repos"] if x.lower() not in by]:
         raise Refused(f"this machine lists {', '.join(lost)}, which has no repos/<owner>/<name>/policy.toml in {CONFIG}")
     name = by[pick(list(machine["repos"]), want).lower()]
     place = next(v for k, v in machine["repos"].items() if k.lower() == name.lower())
     project = validate_repo(name, read_toml(os.path.join(CONFIG, "repos", name, "policy.toml")))
-    every, mine = set(), os.path.basename(machine_file())
+    every, mine = set(), os.path.basename(mpath)
     for f in sorted(os.listdir(os.path.join(CONFIG, "machines"))):
         other = read_toml(os.path.join(CONFIG, "machines", f)).get("repos") if f.endswith(".toml") else None
         for k, v in (other.items() if isinstance(other, dict) else []):
@@ -270,11 +307,14 @@ def load(want=None):
                 "both pick up unlabelled items" if v.get("unlabelled") and place["unlabelled"] else None
             if clash:
                 raise Refused(f"machines/{mine} and machines/{f} overlap on {name}: {clash}, so two machines would take one item")
+    if os.environ.get("ONIGIRI_ROOT") and machine["run"].get("global_cap"):
+        raise Refused("ONIGIRI_ROOT cannot be used with run.global_cap, since sibling passes would not share its state root")
     root = (os.environ.get("ONIGIRI_ROOT") or place["root"]).rstrip("/")
     return {"schema": 1, **{k: machine[k] for k in MACHINE}, **{k: project[k] for k in REPO if k in project},
             "merge": {"repo": name, **project["merge"]}, "repos": known,
             "host": {"clone": place["clone"], "root": root, "repos": [by[x.lower()] for x in machine["repos"]],
-                     "labels": place["labels"], "unlabelled": place["unlabelled"], "all_labels": sorted(every)}}
+                     "labels": place["labels"], "unlabelled": place["unlabelled"], "all_labels": sorted(every)},
+            "_machine": {"file": mpath, "config": CONFIG, "data": json.loads(json.dumps(machine))}}
 
 
 def keys(where, d, want, optional=()):
@@ -290,7 +330,7 @@ def keys(where, d, want, optional=()):
 def get(data, key):
     v = data
     for part in key.split("."):
-        if not isinstance(v, dict) or part not in v:
+        if part.startswith("_") or not isinstance(v, dict) or part not in v:
             raise Refused(f"no key {key}")
         v = v[part]
     return v
@@ -397,7 +437,7 @@ def config_command(argv):
     if argv == ["warm"]:
         return print("".join(f"zstack: {x}\n" for x in warm(load())), end="") or 0
     if argv == ["dump"]:
-        return print(json.dumps(load())) or 0
+        return print(json.dumps({k: v for k, v in load().items() if not k.startswith("_")})) or 0
     if len(argv) == 2 and argv[0] == "seat":
         return print(*model_for(argv[1])) or 0
     if argv == ["seats"]:
@@ -668,6 +708,11 @@ def rank(labels):
     return 100 if "urgent" in labels else 0
 
 
+ACTIVE = ("preparing", "queued", "starting", "running")
+TERMINAL = ("completed", "failed", "interrupted", "cancelled", "rolled_back")
+INTERPRETERS = ("python", "python3", "node", "bun")
+
+
 def disk_free(path):
     try:
         return shutil.disk_usage(path).free
@@ -677,18 +722,442 @@ def disk_free(path):
 
 def below_floor(pol, q):
     trees = sorted({it["worktree"] for part in ("running", "waiting") for it in q[part].values() if it.get("worktree")})
-    free, at = min(((f, p) for p in [os.path.expanduser(pol["host"]["clone"]), *trees] if (f := disk_free(p)) is not None), default=(None, None))
+    paths = [os.path.expanduser(pol["host"]["clone"]), root(pol), *trees]
+    free, at = min(((f, p) for p in paths if (f := disk_free(p)) is not None), default=(None, None))
     floor = pol["run"]["disk_floor_gb"]
     if free is not None and free < floor * 2**30:
         return f"the machine is below its disk floor: {free // 2**30}G free at {at}, under run.disk_floor_gb {floor}"
     return None
 
 
-def first(pol, q):
-    if len(q["running"]) >= pol["run"]["threads"]:
-        return None, "the machine is at its thread cap", {}, None
+def mem_info():
+    raw = read_text("/proc/meminfo")
+    if not raw:
+        return None
+    vals = {}
+    for line in raw.splitlines():
+        if ":" not in line:
+            continue
+        k, rest = line.split(":", 1)
+        parts = rest.split()
+        if parts and parts[0].isdigit():
+            vals[k] = int(parts[0]) * 1024
+    if "MemTotal" not in vals:
+        return None
+    return {
+        "total": vals["MemTotal"],
+        "available": vals.get("MemAvailable", vals.get("MemFree")),
+        "swap_total": vals.get("SwapTotal", 0),
+        "swap_free": vals.get("SwapFree", 0),
+    }
+
+
+def load_avg():
+    try:
+        return os.getloadavg()[0]
+    except (OSError, AttributeError):
+        return None
+
+
+def heavy_running(patterns):
+    if not patterns or not os.path.isdir("/proc"):
+        return []
+    skip_pids = {str(os.getpid()), str(os.getppid())}
+    need = [(p, p.lower()) for p in patterns]
+    hits = set()
+    try:
+        pids = os.listdir("/proc")
+    except OSError:
+        return []
+    for pid in pids:
+        if not pid.isdigit() or pid in skip_pids:
+            continue
+        base = os.path.join("/proc", pid)
+        try:
+            with open(os.path.join(base, "comm"), "rb") as f:
+                comm = f.read().decode("utf-8", "replace").strip().lower()
+        except OSError:
+            comm = ""
+        try:
+            with open(os.path.join(base, "cmdline"), "rb") as f:
+                args = [x.decode("utf-8", "replace") for x in f.read().split(b"\x00") if x]
+        except OSError:
+            args = []
+        names_seen = [comm] if comm else []
+        if args:
+            prog = os.path.basename(args[0]).lower()
+            names_seen.append(prog)
+            if any(prog == x or prog.startswith(x + ".") for x in INTERPRETERS):
+                i = 1
+                while i < len(args) and args[i].startswith("-"):
+                    i += 2 if args[i] in ("-c", "-e", "-m", "-p", "--eval", "--print") else 1
+                if i < len(args):
+                    names_seen.append(os.path.basename(args[i]).lower())
+        for raw, low in need:
+            if any(low in n for n in names_seen):
+                hits.add(raw)
+    return sorted(hits)
+
+
+def t3_db():
+    home = os.path.expanduser(os.environ.get("T3CODE_HOME") or "~/.t3")
+    return os.path.join(home, "userdata", "statev2.sqlite")
+
+
+def machine_places(pol=None):
+    pinned = (pol or {}).get("_machine")
+    try:
+        if isinstance(pinned, dict) and isinstance(pinned.get("file"), str) and isinstance(pinned.get("data"), dict):
+            if pinned.get("config") == CONFIG and machine_file() != pinned["file"]:
+                return None
+            live = validate_machine(read_toml(pinned["file"]))
+            if live != pinned["data"]:
+                return None
+            return {k: {"clone": v["clone"], "root": v["root"]} for k, v in live["repos"].items()}
+        places = validate_machine(read_toml(machine_file())).get("repos")
+        return places if isinstance(places, dict) else None
+    except Refused:
+        return None
+
+
+def active_threads(pol):
+    db = t3_db()
+    if not os.path.isfile(db):
+        return None
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        try:
+            projects = [
+                pid for (pid,) in con.execute(
+                    "SELECT DISTINCT p.project_id FROM projection_projects p "
+                    "JOIN orchestration_v2_projection_threads t ON t.project_id = p.project_id "
+                    "WHERE t.deleted_at IS NULL AND t.archived_at IS NULL"
+                ).fetchall() if pid
+            ]
+            if not projects:
+                projects = [pid for (pid,) in con.execute("SELECT project_id FROM projection_projects LIMIT 1").fetchall() if pid]
+            db_active = {
+                tid for (tid,) in con.execute(
+                    "SELECT r.thread_id FROM orchestration_v2_projection_runs r "
+                    "JOIN (SELECT thread_id, MAX(ordinal) AS m FROM orchestration_v2_projection_runs GROUP BY thread_id) x "
+                    "ON x.thread_id = r.thread_id AND x.m = r.ordinal "
+                    "JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id "
+                    "WHERE t.deleted_at IS NULL AND r.status IN ('preparing', 'queued', 'starting', 'running')"
+                ).fetchall() if tid
+            }
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    found = set(db_active)
+    for target in projects:
+        rows = t3(pol, "list", "--project", target)
+        if not isinstance(rows, list):
+            return None
+        found |= {row["threadId"] for row in rows if isinstance(row, dict) and row.get("status") in ACTIVE and row.get("threadId")}
+    return found
+
+
+def machine_lock_file():
+    base = os.path.expanduser("~/.cache/zstack")
+    digest = hashlib.sha256(os.path.realpath(t3_db()).encode("utf-8")).hexdigest()[:16]
+    return os.path.join(base, f"machine-{digest}.lock")
+
+
+def global_lock_path(pol):
+    return None if machine_places(pol) is None else machine_lock_file()
+
+
+def global_state_path(lock_path):
+    return lock_path[:-5] + ".json" if lock_path.endswith(".lock") else lock_path + ".json"
+
+
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+
+
+def read_queue_running(qpath):
+    try:
+        with open(qpath, "rb") as f:
+            data = json.loads(f.read().decode("utf-8"))
+    except FileNotFoundError:
+        return None if os.path.lexists(qpath) else False
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("running"), dict):
+        return None
+    for it in data["running"].values():
+        if not isinstance(it, dict):
+            return None
+        tid = it.get("thread")
+        if tid is not None and (not isinstance(tid, str) or not tid):
+            return None
+    return data["running"]
+
+
+def read_global_pending(state_path):
+    try:
+        with open(state_path, "rb") as f:
+            data = json.loads(f.read().decode("utf-8"))
+    except FileNotFoundError:
+        return None if os.path.lexists(state_path) else {}
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("pending"), dict):
+        return None
+    out = {}
+    for tok, rec in data["pending"].items():
+        if not isinstance(tok, str) or not tok or not isinstance(rec, dict):
+            return None
+        r, ident, pid, at, clone = rec.get("root"), rec.get("id"), rec.get("pid"), rec.get("at"), rec.get("clone")
+        tid = rec.get("thread")
+        if (not isinstance(r, str) or not r or not isinstance(ident, str) or not ident
+                or type(pid) is not int or pid <= 0 or not isinstance(at, str) or len(at) < 19
+                or not isinstance(clone, str) or not clone
+                or (tid is not None and (not isinstance(tid, str) or not tid))):
+            return None
+        try:
+            datetime.strptime(at[:19], "%Y-%m-%dT%H:%M:%S")
+        except ValueError:
+            return None
+        row = {"root": r, "id": ident, "pid": pid, "at": at, "clone": clone}
+        if tid:
+            row["thread"] = tid
+        out[tok] = row
+    return out
+
+
+def write_global_pending(state_path, pending):
+    tmp = f"{state_path}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        json.dump({"pending": pending}, f, indent=1, sort_keys=True)
+        f.write("\n")
+    os.replace(tmp, state_path)
+
+
+def pending_entry_status(pol, rec, roots, configured_roots, t3_cache):
+    r, ident, pid, at, clone = rec["root"], rec["id"], rec["pid"], rec["at"], rec["clone"]
+    orphan_tid = rec.get("thread")
+    if orphan_tid:
+        if clone not in t3_cache:
+            got = t3(pol, "list", "--project", clone)
+            t3_cache[clone] = got if isinstance(got, list) else None
+        rows = t3_cache[clone]
+        if rows is None:
+            return "error", None
+        active = next((row["threadId"] for row in rows if isinstance(row, dict) and row.get("threadId") == orphan_tid
+                       and row.get("status") in ACTIVE), None)
+        return ("active_orphan", active) if active else ("reclaim", None)
+    if r not in roots:
+        running = read_queue_running(os.path.join(r, "queue.json"))
+        if running is None:
+            return "error", None
+        roots[r] = running
+    running = roots[r]
+    it = running.get(ident) if isinstance(running, dict) else None
+    tid = it.get("thread") if it is not None else None
+    if tid and r in configured_roots:
+        return "tracked", tid
+    if not tid and pid_alive(pid):
+        return "pending", None
+    if r in configured_roots and it is not None:
+        return "pending", None
+    if clone not in t3_cache:
+        got = t3(pol, "list", "--project", clone)
+        t3_cache[clone] = got if isinstance(got, list) else None
+    rows = t3_cache[clone]
+    if rows is None:
+        return "error", None
+    if tid:
+        active = next((row["threadId"] for row in rows if isinstance(row, dict) and row.get("threadId") == tid
+                       and row.get("status") in ACTIVE), None)
+        return ("active_orphan", active) if active else ("reclaim", None)
+    mine = [row for row in rows if isinstance(row, dict) and row.get("title") == ident and (row.get("createdAt") or "") >= at]
+    if mine:
+        active = next((row["threadId"] for row in mine if row.get("status") in ACTIVE and row.get("threadId")), None)
+        return ("active_orphan", active) if active else ("reclaim", None)
+    if since(at) < pol["run"]["lost_min"] * 60:
+        return "pending", None
+    return "reclaim", None
+
+
+def record_global_pending(pol, state_path, tok, mine, ident, at, clone):
+    g_pending = read_global_pending(state_path)
+    if g_pending is None:
+        return False
+    places = machine_places(pol)
+    if places is None:
+        return False
+    configured = {mine} | {os.path.realpath(os.path.expanduser(p["root"])) for p in places.values()
+                           if isinstance(p, dict) and isinstance(p.get("root"), str)}
+    roots, t3_cache, kept = {}, {}, {}
+    for k, rec in g_pending.items():
+        st, _ = pending_entry_status(pol, rec, roots, configured, t3_cache)
+        if st in ("pending", "error", "active_orphan"):
+            kept[k] = rec
+    if any(rec["id"] == ident and (rec["root"] == mine or rec["clone"] == clone) for rec in kept.values()):
+        return False
+    kept[tok] = {"root": mine, "id": ident, "pid": os.getpid(), "at": at, "clone": clone}
+    try:
+        write_global_pending(state_path, kept)
+    except OSError:
+        return False
+    return True
+
+
+def mark_global_pending_thread(lock_path, tok, thread):
+    if not lock_path or not tok or not thread:
+        return
+    state_path = global_state_path(lock_path)
+    try:
+        with open(lock_path, "w") as mlock:
+            fcntl.flock(mlock, fcntl.LOCK_EX)
+            g_pending = read_global_pending(state_path)
+            if g_pending is None or tok not in g_pending:
+                return
+            g_pending[tok]["thread"] = thread
+            write_global_pending(state_path, g_pending)
+    except OSError:
+        return
+
+
+def clear_global_pending(lock_path, tok):
+    if not lock_path or not tok:
+        return
+    state_path = global_state_path(lock_path)
+    try:
+        with open(lock_path, "w") as mlock:
+            fcntl.flock(mlock, fcntl.LOCK_EX)
+            g_pending = read_global_pending(state_path)
+            if g_pending is None or tok not in g_pending:
+                return
+            g_pending.pop(tok, None)
+            write_global_pending(state_path, g_pending)
+    except OSError:
+        return
+
+
+def clear_global_pending_items(lock_path, mine, ids):
+    if not lock_path or not ids:
+        return
+    state_path = global_state_path(lock_path)
+    if not os.path.lexists(state_path):
+        return
+    try:
+        os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+        with open(lock_path, "w") as mlock:
+            fcntl.flock(mlock, fcntl.LOCK_EX)
+            g_pending = read_global_pending(state_path)
+            if g_pending is None:
+                return
+            kept = {k: v for k, v in g_pending.items() if not (v["root"] == mine and v["id"] in ids)}
+            if len(kept) != len(g_pending):
+                write_global_pending(state_path, kept)
+    except OSError:
+        return
+
+
+def all_tracked(pol, q):
+    places = machine_places(pol)
+    if places is None:
+        return None
+    mine = os.path.realpath(root(pol))
+    tracked = {it["thread"] for it in q["running"].values() if it.get("thread")}
+    seen_pending = {(mine, k) for k, it in q["running"].items() if not it.get("thread")}
+    pending = len(seen_pending)
+    roots = {mine: q["running"]}
+    for place in places.values():
+        if not isinstance(place, dict) or not isinstance(place.get("root"), str):
+            continue
+        other = os.path.realpath(os.path.expanduser(place["root"]))
+        if other in roots:
+            continue
+        running = read_queue_running(os.path.join(other, "queue.json"))
+        if running is None:
+            return None
+        roots[other] = running
+        if not running:
+            continue
+        for k, it in running.items():
+            tid = it.get("thread")
+            if tid is None:
+                seen_pending.add((other, k))
+                pending += 1
+            else:
+                tracked.add(tid)
+    configured = set(roots)
+    lock_path = global_lock_path(pol)
+    if lock_path:
+        g_pending = read_global_pending(global_state_path(lock_path))
+        if g_pending is None:
+            return None
+        t3_cache = {}
+        for rec in g_pending.values():
+            r, ident = rec["root"], rec["id"]
+            if (r, ident) in seen_pending:
+                continue
+            st, tid = pending_entry_status(pol, rec, roots, configured, t3_cache)
+            if st == "error":
+                return None
+            if st == "pending":
+                seen_pending.add((r, ident))
+                pending += 1
+            elif st in ("tracked", "active_orphan") and tid:
+                tracked.add(tid)
+    return tracked, pending
+
+
+def headroom(pol, q):
+    run = pol["run"]
+    cap, reserve = run["threads"], 0
+    if run.get("global_cap"):
+        live = active_threads(pol)
+        if live is None:
+            return "cannot read active T3 threads across all projects, so no thread is launched"
+        seen = all_tracked(pol, q)
+        if seen is None:
+            return "cannot read a sibling queue state, so no thread is launched"
+        tracked, pending = seen
+        busy = len(live | tracked) + pending
+        if live - tracked:
+            reserve += run.get("other_reserve", 0)
+    else:
+        busy = len(q["running"])
+    heavy = heavy_running(run.get("heavy_procs") or ())
+    if heavy:
+        reserve += run.get("heavy_reserve", 1)
+    eff = max(0, cap - reserve)
+    if busy >= eff:
+        if not reserve and busy == len(q["running"]):
+            return "the machine is at its thread cap"
+        note = f" (heavy: {', '.join(heavy)})" if heavy else ""
+        extra = f", reserve {reserve}{note}" if reserve else ""
+        return f"the machine is at its thread cap: {busy} active{extra}, cap {cap}"
     if low := below_floor(pol, q):
-        return None, low, {}, None
+        return low
+    info = mem_info() if (run.get("mem_floor_gb") or run.get("swap_ceiling_pct")) else None
+    if (floor := run.get("mem_floor_gb")) and info and info.get("available") is not None and info["available"] < floor * 2**30:
+        total = (info.get("total") or 0) // 2**30
+        return f"the machine is below its memory floor: {info['available'] // 2**30}G available of {total}G total, under run.mem_floor_gb {floor}"
+    if (ceil := run.get("swap_ceiling_pct")) and info and info.get("swap_total"):
+        used = info["swap_total"] - info.get("swap_free", 0)
+        if used * 100 >= ceil * info["swap_total"]:
+            pct = (used * 100) // info["swap_total"]
+            return f"the machine is above its swap ceiling: {pct}% swap used, at run.swap_ceiling_pct {ceil}"
+    if (ceil := run.get("load_ceiling")) and (load := load_avg()) is not None and load >= ceil:
+        return f"the machine is above its load ceiling: load {load:.2f}, at run.load_ceiling {ceil}"
+    return None
+
+
+def first(pol, q):
+    if why := headroom(pol, q):
+        return None, why, {}, None
     ready, skipped, errors, listed_ids = work(pol, q)
     if errors:
         return None, errors[0], skipped, None
@@ -768,11 +1237,14 @@ def t3(pol, *args, stdin=None):
 def launch(pol, up):
     clone = os.path.expanduser(pol["host"]["clone"])
     if git("-C", clone, "fetch", "--quiet", "origin")[0]:
-        raise Refused(f"git fetch origin failed in {clone}; not launching on an old tree")
+        raise PreStartRefused(f"git fetch origin failed in {clone}; not launching on an old tree")
     rc, base = (0, up["base"]) if up.get("base") else git("-C", clone, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
     if rc:
-        raise Refused(f"{clone} has no origin/HEAD, so its default branch is unknown: run `git remote set-head origin --auto` there")
-    provider, model = model_for("coding", pol)
+        raise PreStartRefused(f"{clone} has no origin/HEAD, so its default branch is unknown: run `git remote set-head origin --auto` there")
+    try:
+        provider, model = model_for("coding", pol)
+    except Refused as e:
+        raise PreStartRefused(str(e)) from None
     got = t3(pol, "start", clone, "-", "--title", up["id"], "--provider", provider, "--model", model, "--worktree", base.strip(),
              stdin=brief(pol, up))
     if not isinstance(got, dict):
@@ -782,34 +1254,110 @@ def launch(pol, up):
 
 
 def step(pol):
+    lock_path, tok = None, None
+
     def intend(q):
+        nonlocal tok
         was = json.dumps(q, sort_keys=True)
         unresume(q)
         cleared, kept = settle(pol, q)
         up, waiting, skipped, listed_ids = first(pol, q)
+        if up and "_machine" in pol and machine_places(pol) is None:
+            up, waiting = None, "the machine config changed during the pass, so no thread is launched"
+        started_at = now(ms=True) if up else None
+        if up and lock_path:
+            cand = uuid.uuid4().hex
+            clone = os.path.expanduser(pol["host"]["clone"])
+            if record_global_pending(pol, global_state_path(lock_path), cand, os.path.realpath(root(pol)), up["id"], started_at, clone):
+                tok = cand
+            else:
+                up, waiting = None, "cannot record machine reservation state, so no thread is launched"
         gone = [d for d in q["done"] if listed_ids is not None and d not in listed_ids]
         q["done"] = [d for d in q["done"] if d not in gone]
         if up:
             q["running"][up["id"]] = {**{k: up[k] for k in ("kind", "n", "preapproved", "readonly", "title", "priority")},
                                       **{k: up[k] for k in ("dropped", "seen", "queued", "requeued", "kept") if k in up},
-                                      "thread": None, "worktree": None, "pr": up.get("pr"), "at": now(ms=True), "logged": True}
+                                      "thread": None, "worktree": None, "pr": up.get("pr"), "at": started_at, "logged": True}
             if up["kind"] == "task":
                 q["running"][up["id"]]["task"] = q["tasks"][up["id"]]
         said = {"launched": None, "waiting": waiting, "cleared": cleared, "kept": kept, "skipped": skipped}
         return (up, said), bool(gone or up) or json.dumps(q, sort_keys=True) != was
-    up, out = locked(pol, intend)
+    if pol["run"].get("global_cap"):
+        if os.environ.get("ONIGIRI_ROOT"):
+            raise Refused("ONIGIRI_ROOT cannot be used with run.global_cap, since sibling passes would not share its state root")
+        lock_path = global_lock_path(pol)
+        mlock = None
+        if lock_path:
+            try:
+                os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+                mlock = open(lock_path, "w")
+                fcntl.flock(mlock, fcntl.LOCK_EX)
+            except OSError:
+                if mlock:
+                    mlock.close()
+                mlock = None
+        if mlock:
+            try:
+                up, out = locked(pol, intend)
+            except BaseException:
+                if tok:
+                    try:
+                        g_pending = read_global_pending(global_state_path(lock_path))
+                        if isinstance(g_pending, dict) and tok in g_pending:
+                            g_pending.pop(tok, None)
+                            write_global_pending(global_state_path(lock_path), g_pending)
+                    except OSError:
+                        pass
+                raise
+            finally:
+                mlock.close()
+        else:
+            def settle_blocked(q):
+                was = json.dumps(q, sort_keys=True)
+                unresume(q)
+                cleared, kept = settle(pol, q)
+                said = {"launched": None, "waiting": "cannot lock the machine queue across sibling repos, so no thread is launched",
+                        "cleared": cleared, "kept": kept, "skipped": {}}
+                return (None, said), json.dumps(q, sort_keys=True) != was
+            up, out = locked(pol, settle_blocked)
+    else:
+        up, out = locked(pol, intend)
     if not up:
         return out
     try:
         thread, worktree = launch(pol, up)
+    except PreStartRefused as e:
+        def undo(q):
+            it = q["running"].get(up["id"])
+            if it and it.get("thread") is None:
+                del q["running"][up["id"]]
+                return True, True
+            return False, False
+        try:
+            locked(pol, undo)
+        finally:
+            clear_global_pending(lock_path, tok)
+        return dict(out, waiting=str(e))
     except Refused as e:
         return dict(out, waiting=f"{e}; a later pass takes the thread if one did start, and launches {up['id']} again if none shows")
 
+    saved = False
+
     def record(q):
         q["tasks"].pop(up["id"], None)
-        q["running"][up["id"]].update(thread=thread, worktree=worktree)
-        return dict(out, launched={"id": up["id"], "thread": thread, "worktree": worktree}), True
-    return locked(pol, record)
+        found = up["id"] in q["running"]
+        if found:
+            q["running"][up["id"]].update(thread=thread, worktree=worktree)
+        return (found, dict(out, launched={"id": up["id"], "thread": thread, "worktree": worktree})), True
+    try:
+        found, res = locked(pol, record)
+        saved = found
+        return res
+    finally:
+        if saved:
+            clear_global_pending(lock_path, tok)
+        else:
+            mark_global_pending_thread(lock_path, tok, thread)
 
 
 def since(at):
@@ -818,7 +1366,7 @@ def since(at):
 
 def reconcile(pol):
     def go(q):
-        dead, changed, rows = [], False, None
+        dead, resolved, changed, rows = [], [], False, None
 
         def listing():
             got = t3(pol, "list", "--project", os.path.expanduser(pol["host"]["clone"]))
@@ -831,10 +1379,12 @@ def reconcile(pol):
                 mine = [r["threadId"] for r in rows if r["title"] == key and r["createdAt"] >= it["at"]]
                 if not mine and since(it["at"]) >= pol["run"]["lost_min"] * 60:
                     del q["running"][key]
+                    resolved.append(key)
                     changed = True
                 if not mine:
                     continue
                 it["thread"], changed = mine[0], True
+                resolved.append(key)
                 q["tasks"].pop(key, None)
             seen = t3(pol, "show", it["thread"], "--messages", "0")
             if not isinstance(seen, dict):
@@ -850,8 +1400,11 @@ def reconcile(pol):
                     t.get("pendingRequestCount") or not (t.get("pendingBackgroundTasks") or t.get("blockedOnThreadWait"))):
                 it["idle"], changed = pol["run"]["idle_min"], True
                 dead.append((key, False))
-        return dead, changed
-    return locked(pol, go)
+        return (dead, resolved), changed
+    dead, resolved = locked(pol, go)
+    if resolved and pol["run"].get("global_cap"):
+        clear_global_pending_items(machine_lock_file(), os.path.realpath(root(pol)), set(resolved))
+    return dead
 
 
 def run_pass(pol):
@@ -862,7 +1415,17 @@ def run_pass(pol):
         except OSError:
             raise Refused("another pass is running on this machine") from None
         out = {"released": [], "launched": [], "cleared": [], "kept": []}
-        for key, died in reconcile(pol):
+        try:
+            dead = reconcile(pol)
+        except Refused:
+            def settle_only(q):
+                was = json.dumps(q, sort_keys=True)
+                unresume(q)
+                settle(pol, q)
+                return None, json.dumps(q, sort_keys=True) != was
+            locked(pol, settle_only)
+            raise
+        for key, died in dead:
             try:
                 out["released"].append(release(pol, key, died=died))
             except Refused:
@@ -1451,11 +2014,90 @@ def unresume(q):
             del q["tasks"][key]
 
 
+def delegate_worktrees():
+    db = t3_db()
+    if not os.path.isfile(db):
+        return []
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        try:
+            runs = dict(con.execute(
+                "SELECT r.thread_id, r.status FROM orchestration_v2_projection_runs r "
+                "JOIN (SELECT thread_id, MAX(ordinal) AS m FROM orchestration_v2_projection_runs GROUP BY thread_id) x "
+                "ON x.thread_id = r.thread_id AND x.m = r.ordinal"
+            ))
+            rows = con.execute("SELECT thread_id, payload_json FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL").fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return []
+    by_wt = {}
+    for tid, payload in rows:
+        try:
+            wt = (json.loads(payload) if payload else {}).get("worktreePath")
+        except (ValueError, AttributeError):
+            wt = None
+        if wt:
+            by_wt.setdefault(os.path.realpath(os.path.expanduser(wt)), []).append((tid, runs.get(tid)))
+    return sorted(
+        wt for wt, entries in by_wt.items()
+        if entries and all(tid.startswith("thread:delegated-task:") and st in TERMINAL for tid, st in entries)
+    )
+
+
+def unlocked_worktrees(clone):
+    rc, out = git("-C", clone, "worktree", "list", "--porcelain")
+    if rc:
+        return None
+    found = set()
+    path, locked_wt = None, False
+    for line in out.splitlines() + [""]:
+        if not line.strip():
+            if path and path != clone and not locked_wt:
+                found.add(path)
+            path, locked_wt = None, False
+        elif line.startswith("worktree "):
+            path = os.path.realpath(line[len("worktree "):])
+        elif line == "locked" or line.startswith("locked "):
+            locked_wt = True
+    return found
+
+
+def prune_delegates(pol, q):
+    if not pol["run"].get("prune_delegates"):
+        return []
+    held = set()
+    for part in ("running", "waiting", "tasks"):
+        for it in q[part].values():
+            if it.get("worktree"):
+                held.add(os.path.realpath(os.path.expanduser(it["worktree"])))
+            for k in it.get("kept") or ():
+                held.add(os.path.realpath(os.path.expanduser(k)))
+    clone = os.path.realpath(os.path.expanduser(pol["host"]["clone"]))
+    unlocked = unlocked_worktrees(clone)
+    if not unlocked:
+        return []
+    pruned = []
+    for wt in delegate_worktrees():
+        if wt in held or wt not in unlocked or not os.path.isdir(wt):
+            continue
+        ahead = git("-C", wt, "rev-list", "-1", "HEAD", "--not", "--remotes")
+        if ahead[0] or ahead[1].strip():
+            continue
+        flags = git("-C", wt, "ls-files", "-v")
+        if flags[0] or any(line[:1].islower() or line[:1] == "S" for line in flags[1].splitlines()):
+            continue
+        if not git("-C", clone, "-c", "status.showUntrackedFiles=all", "worktree", "remove", wt)[0]:
+            pruned.append(wt)
+    return pruned
+
+
 def settle(pol, q):
     cleared, kept = [], []
     for key in sorted(q["waiting"]):
         state, why = outcome(pol, q, key, merge=True)
         (kept if state == "waiting" else cleared).append({"id": key, "why": why})
+    prune_delegates(pol, q)
     return cleared, kept
 
 

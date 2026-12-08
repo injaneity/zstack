@@ -169,6 +169,16 @@ class Policy(unittest.TestCase):
             ("disk_floor_gb = 20\n", "", "missing run.disk_floor_gb"),
             ("disk_floor_gb = 20", "disk_floor_gb = 0", "run.disk_floor_gb must be a positive integer, not 0"),
             ("disk_floor_gb = 20", 'disk_floor_gb = "20G"', "run.disk_floor_gb must be a positive integer, not '20G'"),
+            ("disk_floor_gb = 20", "disk_floor_gb = 20\nmem_floor_gb = 0", "run.mem_floor_gb must be a positive integer, not 0"),
+            ("disk_floor_gb = 20", "disk_floor_gb = 20\nswap_ceiling_pct = 0", "run.swap_ceiling_pct must be an integer from 1 to 100, not 0"),
+            ("disk_floor_gb = 20", "disk_floor_gb = 20\nswap_ceiling_pct = 101", "run.swap_ceiling_pct must be an integer from 1 to 100, not 101"),
+            ("disk_floor_gb = 20", "disk_floor_gb = 20\nload_ceiling = 0", "run.load_ceiling must be a positive number, not 0"),
+            ("disk_floor_gb = 20", "disk_floor_gb = 20\nload_ceiling = true", "run.load_ceiling must be a positive number, not True"),
+            ("disk_floor_gb = 20", 'disk_floor_gb = 20\nheavy_procs = ["cc", "cc"]', "run.heavy_procs must be a list of distinct process names"),
+            ("disk_floor_gb = 20", "disk_floor_gb = 20\nheavy_reserve = -1", "run.heavy_reserve must be a non-negative integer, not -1"),
+            ("disk_floor_gb = 20", 'disk_floor_gb = 20\nglobal_cap = "yes"', "run.global_cap must be true or false, not 'yes'"),
+            ("disk_floor_gb = 20", "disk_floor_gb = 20\nother_reserve = -1", "run.other_reserve must be a non-negative integer, not -1"),
+            ("disk_floor_gb = 20", "disk_floor_gb = 20\nprune_delegates = 1", "run.prune_delegates must be true or false, not 1"),
             ("schema = 1\n\n# Who", "schema = 1\nslot = 3\n\n# Who", "unknown key slot"),
             ('[review]\noutside = "salvage"\n', "", "[review] is missing or empty"),
             ('verifier = { provider = "codex", model = "gpt-6.1-terra" }', 'verifier = { provider = "codex" }',
@@ -207,6 +217,16 @@ class Policy(unittest.TestCase):
                 r = self.run_("check")
                 self.assertEqual(r.returncode, 1, r.stdout)
                 self.assertIn(why, r.stderr)
+
+    def test_optional_headroom_keys_pass_check_and_read_through_get(self):
+        extra = ('disk_floor_gb = 20\nmem_floor_gb = 4\nswap_ceiling_pct = 50\nload_ceiling = 6.5\n'
+                 'heavy_procs = ["chrome", "cargo"]\nheavy_reserve = 1\nglobal_cap = true\nother_reserve = 1\nprune_delegates = true')
+        self.edit("disk_floor_gb = 20", extra)
+        r = self.run_("check")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.run_("get", "run.mem_floor_gb").stdout, "4\n")
+        self.assertEqual(json.loads(self.run_("get", "run.global_cap").stdout), True)
+        self.assertEqual(json.loads(self.run_("get", "run.heavy_procs").stdout), ["chrome", "cargo"])
 
     def test_a_missing_file_is_refused(self):
         (self.pkg / FILES[1]).unlink()
