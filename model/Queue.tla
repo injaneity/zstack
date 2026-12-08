@@ -51,7 +51,7 @@ Launch(m, i) == q[m][i] = "none" /\ i \in Accepts[m] /\ i \notin held /\ First(m
   /\ Set(m, i, "running") /\ pending' = pending \cup {i} /\ twoThreads' = (twoThreads \/ i \in pending \/ i \in thread)
   /\ jumped' = (jumped \/ ~First(m, i)) /\ startedHeld' = (startedHeld \/ i \in held) /\ crowded' = (crowded \/ TotalBusy(m) >= Cap) /\ launchedFull' = (launchedFull \/ m \in full) /\ launchedStale' = (launchedStale \/ m \in stalePol)
   /\ UNCHANGED <<held, work, needless, endedUnverified, thread, diedCleared, unmarkedCleared, refusedRerun, idle, cleanedLive>>
-Relaunch(m, i) == q[m][i] = "none" /\ i \in Resumes /\ i \in pr /\ i \notin held /\ i \in Accepts[m] /\ First(m, i) /\ TotalBusy(m) < Cap /\ m \notin full /\ m \notin stalePol
+Relaunch(m, i) == q[m][i] = "none" /\ i \notin pending /\ i \notin thread /\ i \in Resumes /\ i \in pr /\ i \notin held /\ i \in Accepts[m] /\ First(m, i) /\ TotalBusy(m) < Cap /\ m \notin full /\ m \notin stalePol
   /\ Needed(i)
   /\ Set(m, i, "running") /\ twoThreads' = (twoThreads \/ i \in pending \/ i \in thread) /\ pending' = pending \cup {i}
   /\ jumped' = (jumped \/ ~First(m, i)) /\ startedHeld' = (startedHeld \/ i \in held)

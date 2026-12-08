@@ -602,29 +602,40 @@ class Launch(Case):
         self.assertIsNone(b_res["got"]["launched"])
         self.assertEqual(b_res["got"]["waiting"], "the machine is at its thread cap: 1 active, cap 1")
         state_path = queue.global_state_path(queue.global_lock_path(pol_b))
-        self.assertEqual(queue.read_global_pending(state_path), {})
+        saved = queue.read_global_pending(state_path)
+        self.assertEqual([v.get("thread") for v in saved.values()], ["t-a1"])
+        q_empty = {**{k: {} for k in queue.KEYS}, "done": []}
+        with patch.object(queue, "t3", return_value=[{"threadId": "t-a1", "status": "completed"}]):
+            self.assertEqual(queue.all_tracked(pol_b, q_empty), (set(), 0))
+        queue.write_global_pending(state_path, {})
         m3 = self.root / "m3.toml"
         r2 = str(self.root / "r-cap2")
         m3.write_text(base.replace("threads = 3", "threads = 2").replace('root = "~/zstack/acme/app"', f'root = "{r2}"'))
         pol_c = json.loads(json.dumps(self.pol))
         pol_c["host"]["root"] = r2
-        pol_c["run"].update(threads=2, global_cap=True)
+        pol_c["run"].update(threads=2, global_cap=True, other_reserve=0)
         pol_c["_machine"] = {"file": str(m3), "data": queue.validate_machine(queue.read_toml(str(m3)))}
-        queue.add(pol_c, "dup-1", "do dup", 0)
-        dup_res = {}
+        self.cands = [cand(1)]
+        dup_res, live_ids, t3_rows = {}, set(), []
 
         def launch_dup(p, up):
-            (self.root / "r-cap2" / "queue.json").write_text(json.dumps({
-                "running": {}, "waiting": {}, "verdicts": {}, "done": [],
-                "tasks": {"dup-1": {"task": "do dup", "priority": 0, "preapproved": False, "at": "2026-01-01T00:00:00Z"}},
-            }))
-            dup_res["got"] = queue.step(pol_c)
-            return "t-dup", str(self.root / "wt-dup")
-        with patch.object(queue, "active_threads", return_value=set()), patch.object(queue, "launch", launch_dup):
-            got_c = queue.step(pol_c)
-        self.assertEqual(got_c["launched"]["id"], "dup-1")
-        self.assertIsNone(dup_res["got"]["launched"])
-        self.assertEqual(dup_res["got"]["waiting"], "cannot record machine reservation state, so no thread is launched")
+            (self.root / "r-cap2" / "queue.json").write_text(json.dumps({"running": {}, "waiting": {}, "tasks": {}, "verdicts": {}, "done": []}))
+            dup_res["mid"] = queue.step(pol_c)
+            tid = f"t-{len(t3_rows) + 1}"
+            live_ids.add(tid)
+            t3_rows.append({"threadId": tid, "title": up["id"], "status": "running", "createdAt": queue.now(ms=True)})
+            return tid, str(self.root / f"wt-{tid}")
+        with patch.object(queue, "active_threads", lambda p: set(live_ids)), \
+                patch.object(queue, "t3", lambda p, *a, **kw: list(t3_rows) if a and a[0] == "list" else {}), \
+                patch.object(queue, "launch", launch_dup):
+            got_pass = queue.run_pass(pol_c)
+        self.assertEqual([(x["id"], x["thread"]) for x in got_pass["launched"]], [("app-1", "t-1")])
+        self.assertIsNone(dup_res["mid"]["launched"])
+        self.assertEqual(dup_res["mid"]["waiting"], "cannot record machine reservation state, so no thread is launched")
+        t3_rows[0]["status"] = "completed"
+        live_ids.clear()
+        with patch.object(queue, "t3", lambda p, *a, **kw: list(t3_rows) if a and a[0] == "list" else {}):
+            self.assertEqual(queue.all_tracked(pol_c, q_empty), (set(), 0))
 
     def test_prestart_failure_clears_reservation_and_orphaned_start_reconciles(self):
         base = (PKG / "config" / "machines" / "default.toml").read_text()

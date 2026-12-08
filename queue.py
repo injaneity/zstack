@@ -916,15 +916,20 @@ def read_global_pending(state_path):
         if not isinstance(tok, str) or not tok or not isinstance(rec, dict):
             return None
         r, ident, pid, at, clone = rec.get("root"), rec.get("id"), rec.get("pid"), rec.get("at"), rec.get("clone")
+        tid = rec.get("thread")
         if (not isinstance(r, str) or not r or not isinstance(ident, str) or not ident
                 or type(pid) is not int or pid <= 0 or not isinstance(at, str) or len(at) < 19
-                or not isinstance(clone, str) or not clone):
+                or not isinstance(clone, str) or not clone
+                or (tid is not None and (not isinstance(tid, str) or not tid))):
             return None
         try:
             datetime.strptime(at[:19], "%Y-%m-%dT%H:%M:%S")
         except ValueError:
             return None
-        out[tok] = {"root": r, "id": ident, "pid": pid, "at": at, "clone": clone}
+        row = {"root": r, "id": ident, "pid": pid, "at": at, "clone": clone}
+        if tid:
+            row["thread"] = tid
+        out[tok] = row
     return out
 
 
@@ -938,6 +943,17 @@ def write_global_pending(state_path, pending):
 
 def pending_entry_status(pol, rec, roots, configured_roots, t3_cache):
     r, ident, pid, at, clone = rec["root"], rec["id"], rec["pid"], rec["at"], rec["clone"]
+    orphan_tid = rec.get("thread")
+    if orphan_tid:
+        if clone not in t3_cache:
+            got = t3(pol, "list", "--project", clone)
+            t3_cache[clone] = got if isinstance(got, list) else None
+        rows = t3_cache[clone]
+        if rows is None:
+            return "error", None
+        active = next((row["threadId"] for row in rows if isinstance(row, dict) and row.get("threadId") == orphan_tid
+                       and row.get("status") in ACTIVE), None)
+        return ("active_orphan", active) if active else ("reclaim", None)
     if r not in roots:
         running = read_queue_running(os.path.join(r, "queue.json"))
         if running is None:
@@ -961,11 +977,11 @@ def pending_entry_status(pol, rec, roots, configured_roots, t3_cache):
     if tid:
         active = next((row["threadId"] for row in rows if isinstance(row, dict) and row.get("threadId") == tid
                        and row.get("status") in ACTIVE), None)
-        return ("tracked", active) if active else ("reclaim", None)
+        return ("active_orphan", active) if active else ("reclaim", None)
     mine = [row for row in rows if isinstance(row, dict) and row.get("title") == ident and (row.get("createdAt") or "") >= at]
     if mine:
         active = next((row["threadId"] for row in mine if row.get("status") in ACTIVE and row.get("threadId")), None)
-        return ("tracked", active) if active else ("reclaim", None)
+        return ("active_orphan", active) if active else ("reclaim", None)
     if since(at) < pol["run"]["lost_min"] * 60:
         return "pending", None
     return "reclaim", None
@@ -983,7 +999,7 @@ def record_global_pending(pol, state_path, tok, mine, ident, at, clone):
     roots, t3_cache, kept = {}, {}, {}
     for k, rec in g_pending.items():
         st, _ = pending_entry_status(pol, rec, roots, configured, t3_cache)
-        if st in ("pending", "error"):
+        if st in ("pending", "error", "active_orphan"):
             kept[k] = rec
     if any(rec["id"] == ident and (rec["root"] == mine or rec["clone"] == clone) for rec in kept.values()):
         return False
@@ -993,6 +1009,22 @@ def record_global_pending(pol, state_path, tok, mine, ident, at, clone):
     except OSError:
         return False
     return True
+
+
+def mark_global_pending_thread(lock_path, tok, thread):
+    if not lock_path or not tok or not thread:
+        return
+    state_path = global_state_path(lock_path)
+    try:
+        with open(lock_path, "w") as mlock:
+            fcntl.flock(mlock, fcntl.LOCK_EX)
+            g_pending = read_global_pending(state_path)
+            if g_pending is None or tok not in g_pending:
+                return
+            g_pending[tok]["thread"] = thread
+            write_global_pending(state_path, g_pending)
+    except OSError:
+        return
 
 
 def clear_global_pending(lock_path, tok):
@@ -1076,7 +1108,7 @@ def all_tracked(pol, q):
             if st == "pending":
                 seen_pending.add((r, ident))
                 pending += 1
-            elif st == "tracked" and tid:
+            elif st in ("tracked", "active_orphan") and tid:
                 tracked.add(tid)
     return tracked, pending
 
@@ -1309,15 +1341,22 @@ def step(pol):
     except Refused as e:
         return dict(out, waiting=f"{e}; a later pass takes the thread if one did start, and launches {up['id']} again if none shows")
 
+    recorded = False
+
     def record(q):
+        nonlocal recorded
         q["tasks"].pop(up["id"], None)
         if up["id"] in q["running"]:
             q["running"][up["id"]].update(thread=thread, worktree=worktree)
+            recorded = True
         return dict(out, launched={"id": up["id"], "thread": thread, "worktree": worktree}), True
     try:
         return locked(pol, record)
     finally:
-        clear_global_pending(lock_path, tok)
+        if recorded:
+            clear_global_pending(lock_path, tok)
+        else:
+            mark_global_pending_thread(lock_path, tok, thread)
 
 
 def since(at):
