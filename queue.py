@@ -18,6 +18,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
 from collections import Counter
 from datetime import datetime, timezone
 
@@ -305,12 +306,11 @@ def load(want=None):
     if os.environ.get("ONIGIRI_ROOT") and machine["run"].get("global_cap"):
         raise Refused("ONIGIRI_ROOT cannot be used with run.global_cap, since sibling passes would not share its state root")
     root = (os.environ.get("ONIGIRI_ROOT") or place["root"]).rstrip("/")
-    pinned = {k: {"clone": v["clone"], "root": v["root"]} for k, v in machine["repos"].items()}
     return {"schema": 1, **{k: machine[k] for k in MACHINE}, **{k: project[k] for k in REPO if k in project},
             "merge": {"repo": name, **project["merge"]}, "repos": known,
             "host": {"clone": place["clone"], "root": root, "repos": [by[x.lower()] for x in machine["repos"]],
                      "labels": place["labels"], "unlabelled": place["unlabelled"], "all_labels": sorted(every)},
-            "_machine": {"file": mpath, "config": CONFIG, "repos": pinned, "run": dict(machine["run"])}}
+            "_machine": {"file": mpath, "config": CONFIG, "data": json.loads(json.dumps(machine))}}
 
 
 def keys(where, d, want, optional=()):
@@ -803,16 +803,13 @@ def t3_db():
 def machine_places(pol=None):
     pinned = (pol or {}).get("_machine")
     try:
-        if isinstance(pinned, dict) and isinstance(pinned.get("file"), str) and isinstance(pinned.get("repos"), dict):
+        if isinstance(pinned, dict) and isinstance(pinned.get("file"), str) and isinstance(pinned.get("data"), dict):
             if pinned.get("config") == CONFIG and machine_file() != pinned["file"]:
                 return None
             live = validate_machine(read_toml(pinned["file"]))
-            seen = {k: {"clone": v["clone"], "root": v["root"]} for k, v in live["repos"].items()}
-            if seen != pinned["repos"]:
+            if live != pinned["data"]:
                 return None
-            if isinstance(pinned.get("run"), dict) and live["run"] != pinned["run"]:
-                return None
-            return seen
+            return {k: {"clone": v["clone"], "root": v["root"]} for k, v in live["repos"].items()}
         places = validate_machine(read_toml(machine_file())).get("repos")
         return places if isinstance(places, dict) else None
     except Refused:
@@ -865,41 +862,166 @@ def global_lock_path(pol):
     return os.path.join(base, f"machine-{digest}.lock")
 
 
+def global_state_path(lock_path):
+    return lock_path[:-5] + ".json" if lock_path.endswith(".lock") else lock_path + ".json"
+
+
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+
+
+def read_queue_running(qpath):
+    try:
+        with open(qpath, "rb") as f:
+            data = json.loads(f.read().decode("utf-8"))
+    except FileNotFoundError:
+        return None if os.path.lexists(qpath) else False
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("running"), dict):
+        return None
+    for it in data["running"].values():
+        if not isinstance(it, dict):
+            return None
+        tid = it.get("thread")
+        if tid is not None and (not isinstance(tid, str) or not tid):
+            return None
+    return data["running"]
+
+
+def read_global_pending(state_path):
+    try:
+        with open(state_path, "rb") as f:
+            data = json.loads(f.read().decode("utf-8"))
+    except FileNotFoundError:
+        return None if os.path.lexists(state_path) else {}
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("pending"), dict):
+        return None
+    out = {}
+    for tok, rec in data["pending"].items():
+        if not isinstance(tok, str) or not tok or not isinstance(rec, dict):
+            return None
+        r, ident, pid = rec.get("root"), rec.get("id"), rec.get("pid")
+        if not isinstance(r, str) or not r or not isinstance(ident, str) or not ident or type(pid) is not int or pid <= 0:
+            return None
+        out[tok] = {"root": r, "id": ident, "pid": pid}
+    return out
+
+
+def write_global_pending(state_path, pending):
+    tmp = f"{state_path}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        json.dump({"pending": pending}, f, indent=1, sort_keys=True)
+        f.write("\n")
+    os.replace(tmp, state_path)
+
+
+def record_global_pending(state_path, tok, mine, ident):
+    g_pending = read_global_pending(state_path)
+    if g_pending is None:
+        return False
+    kept = {}
+    for k, rec in g_pending.items():
+        r, item_id, pid = rec["root"], rec["id"], rec["pid"]
+        running = read_queue_running(os.path.join(r, "queue.json"))
+        if running is None:
+            kept[k] = rec
+        elif running is False:
+            if pid_alive(pid):
+                kept[k] = rec
+        else:
+            it = running.get(item_id)
+            if it is not None and it.get("thread") is None:
+                kept[k] = rec
+    kept[tok] = {"root": mine, "id": ident, "pid": os.getpid()}
+    try:
+        write_global_pending(state_path, kept)
+    except OSError:
+        return False
+    return True
+
+
+def clear_global_pending(lock_path, tok):
+    if not lock_path or not tok:
+        return
+    state_path = global_state_path(lock_path)
+    try:
+        with open(lock_path, "w") as mlock:
+            fcntl.flock(mlock, fcntl.LOCK_EX)
+            g_pending = read_global_pending(state_path)
+            if g_pending is None or tok not in g_pending:
+                return
+            g_pending.pop(tok, None)
+            write_global_pending(state_path, g_pending)
+    except OSError:
+        return
+
+
 def all_tracked(pol, q):
     places = machine_places(pol)
     if places is None:
         return None
-    tracked = {it["thread"] for it in q["running"].values() if it.get("thread")}
-    pending = sum(not it.get("thread") for it in q["running"].values())
     mine = os.path.realpath(root(pol))
+    tracked = {it["thread"] for it in q["running"].values() if it.get("thread")}
+    seen_pending = {(mine, k) for k, it in q["running"].items() if not it.get("thread")}
+    pending = len(seen_pending)
+    roots = {mine: q["running"]}
     for place in places.values():
         if not isinstance(place, dict) or not isinstance(place.get("root"), str):
             continue
         other = os.path.realpath(os.path.expanduser(place["root"]))
-        if other == mine:
+        if other in roots:
             continue
-        qpath = os.path.join(other, "queue.json")
-        try:
-            with open(qpath, "rb") as f:
-                data = json.loads(f.read().decode("utf-8"))
-        except FileNotFoundError:
-            if os.path.lexists(qpath):
-                return None
+        running = read_queue_running(os.path.join(other, "queue.json"))
+        if running is None:
+            return None
+        roots[other] = running
+        if not running:
             continue
-        except (OSError, UnicodeDecodeError, ValueError):
-            return None
-        if not isinstance(data, dict) or not isinstance(data.get("running"), dict):
-            return None
-        for it in data["running"].values():
-            if not isinstance(it, dict):
-                return None
+        for k, it in running.items():
             tid = it.get("thread")
             if tid is None:
+                seen_pending.add((other, k))
                 pending += 1
-            elif isinstance(tid, str) and tid:
-                tracked.add(tid)
             else:
-                return None
+                tracked.add(tid)
+    lock_path = global_lock_path(pol)
+    if lock_path:
+        g_pending = read_global_pending(global_state_path(lock_path))
+        if g_pending is None:
+            return None
+        for rec in g_pending.values():
+            r, ident, pid = rec["root"], rec["id"], rec["pid"]
+            if (r, ident) in seen_pending:
+                continue
+            if r not in roots:
+                running = read_queue_running(os.path.join(r, "queue.json"))
+                if running is None:
+                    return None
+                roots[r] = running
+            running = roots[r]
+            if running is False:
+                if pid_alive(pid):
+                    seen_pending.add((r, ident))
+                    pending += 1
+                continue
+            it = running.get(ident)
+            if it is None:
+                continue
+            tid = it.get("thread")
+            if tid is None:
+                seen_pending.add((r, ident))
+                pending += 1
+            else:
+                tracked.add(tid)
     return tracked, pending
 
 
@@ -1041,13 +1163,22 @@ def launch(pol, up):
 
 
 def step(pol):
+    lock_path, tok = None, None
+
     def intend(q):
+        nonlocal tok
         was = json.dumps(q, sort_keys=True)
         unresume(q)
         cleared, kept = settle(pol, q)
         up, waiting, skipped, listed_ids = first(pol, q)
         if up and "_machine" in pol and machine_places(pol) is None:
             up, waiting = None, "the machine config changed during the pass, so no thread is launched"
+        if up and lock_path:
+            cand = uuid.uuid4().hex
+            if record_global_pending(global_state_path(lock_path), cand, os.path.realpath(root(pol)), up["id"]):
+                tok = cand
+            else:
+                up, waiting = None, "cannot record machine reservation state, so no thread is launched"
         gone = [d for d in q["done"] if listed_ids is not None and d not in listed_ids]
         q["done"] = [d for d in q["done"] if d not in gone]
         if up:
@@ -1075,6 +1206,16 @@ def step(pol):
         if mlock:
             try:
                 up, out = locked(pol, intend)
+            except BaseException:
+                if tok:
+                    try:
+                        g_pending = read_global_pending(global_state_path(lock_path))
+                        if isinstance(g_pending, dict) and tok in g_pending:
+                            g_pending.pop(tok, None)
+                            write_global_pending(global_state_path(lock_path), g_pending)
+                    except OSError:
+                        pass
+                raise
             finally:
                 mlock.close()
         else:
@@ -1099,7 +1240,9 @@ def step(pol):
         q["tasks"].pop(up["id"], None)
         q["running"][up["id"]].update(thread=thread, worktree=worktree)
         return dict(out, launched={"id": up["id"], "thread": thread, "worktree": worktree}), True
-    return locked(pol, record)
+    res = locked(pol, record)
+    clear_global_pending(lock_path, tok)
+    return res
 
 
 def since(at):

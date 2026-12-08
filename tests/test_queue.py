@@ -454,8 +454,7 @@ class Launch(Case):
         pol = json.loads(json.dumps(self.pol))
         pol["host"]["root"] = str(self.root / "r1")
         pol["run"].update(threads=3, global_cap=True)
-        pol["_machine"] = {"file": str(mfile), "repos": {"acme/app": {"clone": "~/work/app", "root": str(self.root / "r1")}},
-                           "run": {k: v for k, v in pol["run"].items() if k != "global_cap"}}
+        pol["_machine"] = {"file": str(mfile), "data": queue.validate_machine(queue.read_toml(str(mfile)))}
         queue.add(pol, "a", "do a", 0)
         want = "cannot lock the machine queue across sibling repos, so no thread is launched"
         mfile.write_text(base.replace("threads = 3", "threads = 1").replace('root = "~/zstack/acme/app"', f'root = "{self.root / "r1"}"'))
@@ -503,8 +502,7 @@ class Launch(Case):
         pol = json.loads(json.dumps(self.pol))
         pol["host"]["root"] = r1
         pol["run"].update(threads=3, global_cap=True)
-        pol["_machine"] = {"file": str(mfile), "repos": {"acme/app": {"clone": "~/work/app", "root": r1}},
-                           "run": {k: v for k, v in pol["run"].items() if k != "global_cap"}}
+        pol["_machine"] = {"file": str(mfile), "data": queue.validate_machine(queue.read_toml(str(mfile)))}
         queue.add(pol, "a", "do a", 0)
         lock_before = queue.global_lock_path(pol)
         orig_work = queue.work
@@ -516,12 +514,10 @@ class Launch(Case):
             got = queue.step(pol)
         self.assertEqual((got["launched"], got["waiting"]),
                          (None, "the machine config changed during the pass, so no thread is launched"))
-        pol2 = json.loads(json.dumps(pol))
-        pol2["_machine"] = {"file": str(mfile), "repos": {"acme/app": {"clone": "~/work/app", "root": r1},
-                                                          "acme/aaa": {"clone": "~/work/aaa", "root": str(self.root / "00-aaa")}},
-                            "run": {**pol["_machine"]["run"], "threads": 1}}
         mfile.write_text(base.replace("threads = 3", "threads = 1").replace('root = "~/zstack/acme/app"', f'root = "{r1}"')
                          + f'\n[repos."acme/aaa"]\nclone = "~/work/aaa"\nroot = "{self.root / "00-aaa"}"\nlabels = []\nunlabelled = false\n')
+        pol2 = json.loads(json.dumps(pol))
+        pol2["_machine"] = {"file": str(mfile), "data": queue.validate_machine(queue.read_toml(str(mfile)))}
         self.assertEqual(queue.global_lock_path(pol2), lock_before)
         t1, t2, link = self.root / "t1.toml", self.root / "t2.toml", self.root / "link.toml"
         txt = base.replace('root = "~/zstack/acme/app"', f'root = "{r1}"')
@@ -529,8 +525,7 @@ class Launch(Case):
         t2.write_text(txt)
         os.symlink(str(t1), link)
         pol_link = json.loads(json.dumps(pol))
-        pol_link["_machine"] = {"file": str(link), "repos": {"acme/app": {"clone": "~/work/app", "root": r1}},
-                                "run": {k: v for k, v in pol["run"].items() if k != "global_cap"}}
+        pol_link["_machine"] = {"file": str(link), "data": queue.validate_machine(queue.read_toml(str(link)))}
         lock_link = queue.global_lock_path(pol_link)
         self.assertEqual(lock_link, lock_before)
         link.unlink()
@@ -543,13 +538,67 @@ class Launch(Case):
         pol_local = json.loads(json.dumps(self.pol))
         pol_local["host"]["root"] = str(self.root / "r-local")
         pol_local["run"]["threads"] = 3
-        pol_local["_machine"] = {"file": str(t1), "repos": {"acme/app": {"clone": "~/work/app", "root": r1}},
-                                 "run": {k: v for k, v in pol["run"].items() if k != "global_cap"}}
+        pol_local["_machine"] = {"file": str(t1), "data": queue.validate_machine(queue.read_toml(str(t1)))}
         queue.add(pol_local, "local-a", "do local", 0)
         t1.write_text(txt.replace("threads = 3", "threads = 1"))
         got = queue.step(pol_local)
         self.assertEqual((got["launched"], got["waiting"]),
                          (None, "the machine config changed during the pass, so no thread is launched"))
+        t1.write_text(txt.replace("labels = []", 'labels = ["old-owner"]'))
+        pol_lbl_local = json.loads(json.dumps(pol_local))
+        pol_lbl_local["_machine"] = {"file": str(t1), "data": queue.validate_machine(queue.read_toml(str(t1)))}
+        pol_lbl_global = json.loads(json.dumps(pol))
+        pol_lbl_global["host"]["root"] = str(self.root / "r-lbl-global")
+        pol_lbl_global["_machine"] = {"file": str(t1), "data": queue.validate_machine(queue.read_toml(str(t1)))}
+        queue.add(pol_lbl_global, "lbl-g", "do lbl", 0)
+
+        def swap_labels(p, q):
+            t1.write_text(txt.replace("labels = []", 'labels = ["new-owner"]'))
+            return orig_work(p, q)
+        with patch.object(queue, "work", swap_labels):
+            got = queue.step(pol_lbl_local)
+        self.assertEqual((got["launched"], got["waiting"]),
+                         (None, "the machine config changed during the pass, so no thread is launched"))
+        t1.write_text(txt.replace("labels = []", 'labels = ["old-owner"]'))
+        with patch.object(queue, "active_threads", return_value=set()), patch.object(queue, "work", swap_labels):
+            got = queue.step(pol_lbl_global)
+        self.assertEqual((got["launched"], got["waiting"]),
+                         (None, "the machine config changed during the pass, so no thread is launched"))
+
+    def test_sibling_root_change_still_counts_in_flight_global_reservation(self):
+        base = (PKG / "config" / "machines" / "default.toml").read_text()
+        ra_old, ra_new, rb = str(self.root / "ra-old"), str(self.root / "ra-new"), str(self.root / "rb")
+        m1, m2, link = self.root / "m1.toml", self.root / "m2.toml", self.root / "cur.toml"
+        m1.write_text(base.replace("threads = 3", "threads = 1").replace('root = "~/zstack/acme/app"', f'root = "{ra_old}"')
+                      + f'\n[repos."acme/other"]\nclone = "~/work/other"\nroot = "{rb}"\nlabels = []\nunlabelled = false\n')
+        m2.write_text(base.replace("threads = 3", "threads = 1").replace('root = "~/zstack/acme/app"', f'root = "{ra_new}"')
+                      + f'\n[repos."acme/other"]\nclone = "~/work/other"\nroot = "{rb}"\nlabels = []\nunlabelled = false\n')
+        os.symlink(str(m1), link)
+        pol_a = json.loads(json.dumps(self.pol))
+        pol_a["host"]["root"] = ra_old
+        pol_a["run"].update(threads=1, global_cap=True)
+        pol_a["_machine"] = {"file": str(link), "data": queue.validate_machine(queue.read_toml(str(link)))}
+        queue.add(pol_a, "a1", "do a1", 0)
+        pol_b = json.loads(json.dumps(self.pol))
+        pol_b["merge"]["repo"] = "acme/other"
+        pol_b["host"]["root"] = rb
+        pol_b["run"].update(threads=1, global_cap=True)
+        queue.add(pol_b, "b1", "do b1", 0)
+        b_res = {}
+
+        def launch_a_while_b_runs(p, up):
+            link.unlink()
+            os.symlink(str(m2), link)
+            pol_b["_machine"] = {"file": str(link), "data": queue.validate_machine(queue.read_toml(str(link)))}
+            b_res["got"] = queue.step(pol_b)
+            return "t-a1", str(self.root / "wt-a1")
+        with patch.object(queue, "active_threads", return_value=set()), patch.object(queue, "launch", launch_a_while_b_runs):
+            got_a = queue.step(pol_a)
+        self.assertEqual(got_a["launched"]["id"], "a1")
+        self.assertIsNone(b_res["got"]["launched"])
+        self.assertEqual(b_res["got"]["waiting"], "the machine is at its thread cap: 1 active, cap 1")
+        state = queue.read_global_pending(queue.global_state_path(queue.global_lock_path(pol_b)))
+        self.assertEqual(state, {})
 
     def test_heavy_running_handles_non_utf8_proc_comm(self):
         real_open = open
