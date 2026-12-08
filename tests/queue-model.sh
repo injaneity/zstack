@@ -31,5 +31,14 @@ sed -e 's/^  Machines = {"mac", "linux"}$/  Machines = {"mac"}/' -e 's/^  Resume
 grep -q "Model checking completed. No error has been found." "$tmp/out" ||
   { tail -40 "$tmp/out"; echo "FAIL  everystate did not pass model/Queue.cfg on one machine with active threads outside the queue"; exit 1; }
 echo "ok    model/Queue.cfg on one machine with active threads outside the queue: $(grep -E 'distinct states found' "$tmp/out" | tail -1)"
+mkdir "$tmp/stale" && cp "$src/model/Queue.tla" "$tmp/stale/"
+sed -e 's/^  Machines = {"mac", "linux"}$/  Machines = {"mac"}/' -e 's/^  Resumes = {}$/  Resumes = {"i1"}/' \
+  -e 's/^  Stale = {}$/  Stale = {"mac"}/' -e 's/^  Queues = {"i1"}$/  Queues = {}/' "$src/model/Queue.cfg" > "$tmp/stale/Queue.cfg"
+[ "$(grep -cxE '  (Machines = \{"mac"\}|Resumes = \{"i1"\}|Stale = \{"mac"\}|Queues = \{\})' "$tmp/stale/Queue.cfg")" = 4 ] ||
+  { echo "FAIL  model/Queue.cfg has no Machines, Resumes, Stale and Queues lines to set"; exit 1; }
+(cd "$tmp/stale" && "$checker" -workers auto -metadir meta -config Queue.cfg Queue.tla) > "$tmp/out" 2>&1
+grep -q "Model checking completed. No error has been found." "$tmp/out" ||
+  { tail -40 "$tmp/out"; echo "FAIL  everystate did not pass model/Queue.cfg on one machine with stale-policy transitions"; exit 1; }
+echo "ok    model/Queue.cfg on one machine with stale-policy transitions: $(grep -E 'distinct states found' "$tmp/out" | tail -1)"
 python3 -I "$src/model/queue_mutants.py" "$checker" "$tmp/mutants" || { echo "FAIL  a model/queue_mutants.py mutant was not killed by its rule"; exit 1; }
 echo "ok    model/Queue.tla holds under everystate, and every mutant fails on its rule"

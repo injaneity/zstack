@@ -523,6 +523,33 @@ class Launch(Case):
         mfile.write_text(base.replace("threads = 3", "threads = 1").replace('root = "~/zstack/acme/app"', f'root = "{r1}"')
                          + f'\n[repos."acme/aaa"]\nclone = "~/work/aaa"\nroot = "{self.root / "00-aaa"}"\nlabels = []\nunlabelled = false\n')
         self.assertEqual(queue.global_lock_path(pol2), lock_before)
+        t1, t2, link = self.root / "t1.toml", self.root / "t2.toml", self.root / "link.toml"
+        txt = base.replace('root = "~/zstack/acme/app"', f'root = "{r1}"')
+        t1.write_text(txt)
+        t2.write_text(txt)
+        os.symlink(str(t1), link)
+        pol_link = json.loads(json.dumps(pol))
+        pol_link["_machine"] = {"file": str(link), "repos": {"acme/app": {"clone": "~/work/app", "root": r1}},
+                                "run": {k: v for k, v in pol["run"].items() if k != "global_cap"}}
+        lock_link = queue.global_lock_path(pol_link)
+        self.assertEqual(lock_link, lock_before)
+        link.unlink()
+        os.symlink(str(t2), link)
+        self.assertEqual(queue.global_lock_path(pol_link), lock_link)
+        pol_default = json.loads(json.dumps(pol_link))
+        pol_default["_machine"] = {**pol_link["_machine"], "config": queue.CONFIG}
+        with patch.object(queue, "machine_file", return_value=str(t2)):
+            self.assertIsNone(queue.machine_places(pol_default))
+        pol_local = json.loads(json.dumps(self.pol))
+        pol_local["host"]["root"] = str(self.root / "r-local")
+        pol_local["run"]["threads"] = 3
+        pol_local["_machine"] = {"file": str(t1), "repos": {"acme/app": {"clone": "~/work/app", "root": r1}},
+                                 "run": {k: v for k, v in pol["run"].items() if k != "global_cap"}}
+        queue.add(pol_local, "local-a", "do local", 0)
+        t1.write_text(txt.replace("threads = 3", "threads = 1"))
+        got = queue.step(pol_local)
+        self.assertEqual((got["launched"], got["waiting"]),
+                         (None, "the machine config changed during the pass, so no thread is launched"))
 
     def test_heavy_running_handles_non_utf8_proc_comm(self):
         real_open = open

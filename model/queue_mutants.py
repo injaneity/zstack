@@ -11,29 +11,57 @@ RESUMES = ('  Retries = {}\n  Machines = {"mac", "linux"}\n  Garbles = {}\n  NoT
            '  Retries = {"i1"}\n  Machines = {"mac"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {"i1", "i2", "i3"}\n  Fills = {"mac"}\n')
 OUTSIDE = (
     '  Retries = {}\n  Machines = {"mac", "linux"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n  Fills = {}\n  Outside = {}\n'
-    '  Idles = {}\n  Hooked = {"i3"}\n  Items = {"i1", "i2", "i3"}\n  Cap = 1\n  Accepts <- MCAccepts\n  Review = {"i2"}\n'
+    '  Stale = {}\n  Idles = {}\n  Hooked = {"i3"}\n  Items = {"i1", "i2", "i3"}\n  Cap = 1\n  Accepts <- MCAccepts\n  Review = {"i2"}\n'
     '  Pre = {}\n  Prio <- MCPrio\n  Paged = {"i1"}\n  Queues = {"i1"}\n',
     '  Retries = {}\n  Machines = {"mac"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {"i1"}\n  Fills = {}\n  Outside = {"mac"}\n'
-    '  Idles = {}\n  Hooked = {"i3"}\n  Items = {"i1", "i2", "i3"}\n  Cap = 1\n  Accepts <- MCAccepts\n  Review = {"i2"}\n'
+    '  Stale = {}\n  Idles = {}\n  Hooked = {"i3"}\n  Items = {"i1", "i2", "i3"}\n  Cap = 1\n  Accepts <- MCAccepts\n  Review = {"i2"}\n'
     '  Pre = {}\n  Prio <- MCPrio\n  Paged = {"i1"}\n  Queues = {}\n',
 )
-IDLES = ('  Machines = {"mac", "linux"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n  Fills = {}\n  Outside = {}\n  Idles = {}\n',
-         '  Machines = {"mac"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n  Fills = {}\n  Outside = {}\n  Idles = {"i1"}\n')
+STALE = (
+    '  Retries = {}\n  Machines = {"mac", "linux"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n  Fills = {}\n  Outside = {}\n'
+    '  Stale = {}\n  Idles = {}\n  Hooked = {"i3"}\n  Items = {"i1", "i2", "i3"}\n  Cap = 1\n  Accepts <- MCAccepts\n  Review = {"i2"}\n'
+    '  Pre = {}\n  Prio <- MCPrio\n  Paged = {"i1"}\n  Queues = {"i1"}\n',
+    '  Retries = {}\n  Machines = {"mac"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {"i1"}\n  Fills = {}\n  Outside = {}\n'
+    '  Stale = {"mac"}\n  Idles = {}\n  Hooked = {"i3"}\n  Items = {"i1", "i2", "i3"}\n  Cap = 1\n  Accepts <- MCAccepts\n  Review = {"i2"}\n'
+    '  Pre = {}\n  Prio <- MCPrio\n  Paged = {"i1"}\n  Queues = {}\n',
+)
+IDLES = (
+    '  Machines = {"mac", "linux"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n'
+    '  Fills = {}\n  Outside = {}\n  Stale = {}\n  Idles = {}\n',
+    '  Machines = {"mac"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n'
+    '  Fills = {}\n  Outside = {}\n  Stale = {}\n  Idles = {"i1"}\n',
+)
 HERE = os.path.dirname(os.path.abspath(__file__))
 M = [
     (
         "launch-below-the-disk-floor",
         "the pass launches a thread on a machine whose free disk is below run.disk_floor_gb",
-        [("  /\\ m \\notin full\n  /\\ ~(i", "  /\\ ~(i")],
+        [("  /\\ m \\notin full\n  /\\ m \\notin stalePol", "  /\\ m \\notin stalePol")],
         "NoLaunchBelowTheDiskFloor",
         RESUMES,
     ),
     (
         "relaunch-below-the-disk-floor",
         "the pass sends an ended wait back to its thread on a machine whose free disk is below run.disk_floor_gb",
-        [("/\\ TotalBusy(m) < Cap /\\ m \\notin full\n  /\\ Needed(i)", "/\\ TotalBusy(m) < Cap\n  /\\ Needed(i)")],
+        [("/\\ TotalBusy(m) < Cap /\\ m \\notin full /\\ m \\notin stalePol\n  /\\ Needed(i)",
+          "/\\ TotalBusy(m) < Cap /\\ m \\notin stalePol\n  /\\ Needed(i)")],
         "NoLaunchBelowTheDiskFloor",
         RESUMES,
+    ),
+    (
+        "launch-with-stale-policy",
+        "the pass launches a thread after the machine config changed since load",
+        [("  /\\ m \\notin stalePol\n  /\\ ~(i", "  /\\ ~(i")],
+        "NoLaunchWithStalePolicy",
+        STALE,
+    ),
+    (
+        "relaunch-with-stale-policy",
+        "the pass relaunches an ended wait after the machine config changed since load",
+        [("/\\ TotalBusy(m) < Cap /\\ m \\notin full /\\ m \\notin stalePol\n  /\\ Needed(i)",
+          "/\\ TotalBusy(m) < Cap /\\ m \\notin full\n  /\\ Needed(i)")],
+        "NoLaunchWithStalePolicy",
+        STALE,
     ),
     (
         "launch-ignoring-outside-threads",
@@ -52,7 +80,8 @@ M = [
     (
         "relaunch-ignoring-outside-threads",
         "the pass relaunches an ended wait while active threads outside the queue already fill run.threads",
-        [("/\\ TotalBusy(m) < Cap /\\ m \\notin full\n  /\\ Needed(i)", "/\\ Busy(m) < Cap /\\ m \\notin full\n  /\\ Needed(i)")],
+        [("/\\ TotalBusy(m) < Cap /\\ m \\notin full /\\ m \\notin stalePol\n  /\\ Needed(i)",
+          "/\\ Busy(m) < Cap /\\ m \\notin full /\\ m \\notin stalePol\n  /\\ Needed(i)")],
         "CapHolds",
         OUTSIDE,
     ),
@@ -285,7 +314,7 @@ M = [
         [('Resume(m, i) == Stuck(m, i) /\\ Set(m, i, "none") /\\ needless\' = (needless \\/ ~Needed(i))\n'
           '  /\\ UNCHANGED <<held, work, ',
           'Resume(m, i) == Stuck(m, i) /\\ Set(m, i, "none") /\\ needless\' = (needless \\/ ~Needed(i)) /\\ dropped\' = dropped \\ {i}\n'
-          '  /\\ UNCHANGED <<held, pre, unread, up, full, outside, sibChecked, pr, status, stale, merged, inq, gone, lost, requeued, '
+          '  /\\ UNCHANGED <<held, pre, unread, up, full, outside, sibChecked, stalePol, pr, status, stale, merged, inq, gone, lost, requeued, '
           'retried, broken, red, badMerge, okAtMerge, ')],
         "ASecondDropIsNotQueued",
         RESUMES,
