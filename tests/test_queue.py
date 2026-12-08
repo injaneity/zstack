@@ -402,6 +402,28 @@ class Launch(Case):
             self.assertIsNone(queue.active_threads(self.pol))
         with patch.object(queue, "t3_db", return_value=str(self.root / "missing.sqlite")), patch.object(queue, "t3", fake_t3):
             self.assertIsNone(queue.active_threads(self.pol))
+        empty_db = self.root / "empty.sqlite"
+        con = sqlite3.connect(str(empty_db))
+        con.execute("CREATE TABLE projection_projects (project_id TEXT, workspace_root TEXT)")
+        con.execute("CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, project_id TEXT, deleted_at TEXT, archived_at TEXT)")
+        con.execute("CREATE TABLE orchestration_v2_projection_runs (thread_id TEXT, ordinal INT, status TEXT)")
+        con.commit()
+        con.close()
+        queried.clear()
+        with patch.object(queue, "t3_db", return_value=str(empty_db)), patch.object(queue, "t3", fake_t3):
+            self.assertEqual(queue.active_threads(self.pol), set())
+        self.assertEqual(queried, [])
+
+    def test_malformed_sibling_queue_file_blocks_global_cap_launches(self):
+        sib = self.root / "sibling"
+        sib.mkdir()
+        (sib / "queue.json").write_text("{not json")
+        self.pol["run"].update(threads=1, global_cap=True)
+        self.add("a")
+        places = {"acme/app": {"clone": "/tmp/a", "root": str(self.root)}, "acme/sib": {"clone": "/tmp/b", "root": str(sib)}}
+        with patch.object(queue, "machine_places", return_value=places), patch.object(queue, "active_threads", return_value=set()):
+            got = queue.step(self.pol)
+        self.assertEqual((got["launched"], got["waiting"]), (None, "cannot read a sibling queue state, so no thread is launched"))
 
     def test_global_cap_serializes_concurrent_sibling_repo_passes_with_machine_lock(self):
         pol_a = json.loads(json.dumps(self.pol))

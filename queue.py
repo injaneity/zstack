@@ -814,6 +814,8 @@ def active_threads(pol):
                     "WHERE t.deleted_at IS NULL AND t.archived_at IS NULL"
                 ).fetchall() if pid
             ]
+            if not projects:
+                projects = [pid for (pid,) in con.execute("SELECT project_id FROM projection_projects LIMIT 1").fetchall() if pid]
             db_active = {
                 tid for (tid,) in con.execute(
                     "SELECT r.thread_id FROM orchestration_v2_projection_runs r "
@@ -828,7 +830,7 @@ def active_threads(pol):
     except sqlite3.Error:
         return None
     found = set(db_active)
-    for target in projects or [os.path.expanduser(pol["host"]["clone"])]:
+    for target in projects:
         rows = t3(pol, "list", "--project", target)
         if not isinstance(rows, list):
             return None
@@ -854,16 +856,21 @@ def all_tracked(pol, q):
         other = os.path.realpath(os.path.expanduser(place["root"]))
         if other == mine:
             continue
-        raw = read_text(os.path.join(other, "queue.json"))
-        if not raw:
+        qpath = os.path.join(other, "queue.json")
+        if not os.path.lexists(qpath):
             continue
+        raw = read_text(qpath)
+        if raw is None:
+            return None
         try:
-            running = json.loads(raw).get("running") or {}
-        except (ValueError, AttributeError):
-            continue
-        if isinstance(running, dict):
-            tracked |= {it["thread"] for it in running.values() if isinstance(it, dict) and it.get("thread")}
-            pending += sum(isinstance(it, dict) and not it.get("thread") for it in running.values())
+            data = json.loads(raw)
+        except ValueError:
+            return None
+        if not isinstance(data, dict) or not isinstance(data.get("running"), dict):
+            return None
+        running = data["running"]
+        tracked |= {it["thread"] for it in running.values() if isinstance(it, dict) and it.get("thread")}
+        pending += sum(isinstance(it, dict) and not it.get("thread") for it in running.values())
     return tracked, pending
 
 
@@ -874,7 +881,10 @@ def headroom(pol, q):
         live = active_threads(pol)
         if live is None:
             return "cannot read active T3 threads across all projects, so no thread is launched"
-        tracked, pending = all_tracked(pol, q)
+        seen = all_tracked(pol, q)
+        if seen is None:
+            return "cannot read a sibling queue state, so no thread is launched"
+        tracked, pending = seen
         busy = len(live | tracked) + pending
         if live - tracked:
             reserve += run.get("other_reserve", 0)
@@ -1757,12 +1767,10 @@ def prune_delegates(pol, q):
     for wt in delegate_worktrees():
         if wt in held or wt not in unlocked or not os.path.isdir(wt):
             continue
-        dirty = git("-C", wt, "status", "--porcelain", "--untracked-files=all")
         ahead = git("-C", wt, "rev-list", "-1", "HEAD", "--not", "--remotes")
-        if dirty[0] or ahead[0] or dirty[1].strip() or ahead[1].strip():
+        if ahead[0] or ahead[1].strip():
             continue
-        git("-C", wt, "clean", "-Xfdq")
-        if not git("-C", clone, "worktree", "remove", wt)[0]:
+        if not git("-C", clone, "-c", "status.showUntrackedFiles=all", "worktree", "remove", wt)[0]:
             pruned.append(wt)
     return pruned
 
