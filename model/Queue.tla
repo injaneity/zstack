@@ -30,8 +30,8 @@ Init ==
 
 Set(m, i, s) == q' = [q EXCEPT ![m][i] = s]
 Busy(m) == Cardinality({j \in Items : q[m][j] = "running"})
-LiveBusy(m) == Cardinality({j \in Items : q[m][j] = "running" /\ j \in thread})
-TotalBusy(m) == Busy(m) + outside[m]
+TokenBusy(m) == Cardinality({j \in Items : q[m][j] = "running" \/ ((j \in pending \/ (j \in thread /\ j \notin idle)) /\ j \in Accepts[m])})
+TotalBusy(m) == TokenBusy(m) + outside[m]
 drops == <<gone, lost, dropped, requeued, retried, broken, red>>
 work == <<pre, unread, up, full, outside, sibChecked, stalePol, pr, status, stale, merged, inq, drops, badMerge, okAtMerge>>
 history == <<startedHeld, needless, jumped, crowded, endedUnverified, thread, pending, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, launchedStale, idle, cleanedLive>>
@@ -47,6 +47,7 @@ Launch(m, i) == q[m][i] = "none" /\ i \in Accepts[m] /\ i \notin held /\ First(m
   /\ m \notin full
   /\ m \notin stalePol
   /\ ~(i \in Resumes /\ i \in pr)
+  /\ i \notin pending /\ i \notin thread
   /\ Set(m, i, "running") /\ pending' = pending \cup {i} /\ twoThreads' = (twoThreads \/ i \in pending \/ i \in thread)
   /\ jumped' = (jumped \/ ~First(m, i)) /\ startedHeld' = (startedHeld \/ i \in held) /\ crowded' = (crowded \/ TotalBusy(m) >= Cap) /\ launchedFull' = (launchedFull \/ m \in full) /\ launchedStale' = (launchedStale \/ m \in stalePol)
   /\ UNCHANGED <<held, work, needless, endedUnverified, thread, diedCleared, unmarkedCleared, refusedRerun, idle, cleanedLive>>
@@ -124,6 +125,9 @@ Lost(i) == i \in pending /\ pending' = pending \ {i}
 Abort(m, i) == q[m][i] = "running" /\ i \notin thread /\ i \notin pending /\ Set(m, i, "none") /\ UNCHANGED <<held, work, history>>
 PreStartFail(m, i) == q[m][i] = "running" /\ i \in pending /\ Set(m, i, "none") /\ pending' = pending \ {i}
   /\ UNCHANGED <<held, work, startedHeld, needless, jumped, crowded, endedUnverified, thread, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, launchedStale, idle, cleanedLive>>
+ResetQueue(m, i) == m \in Outside /\ q[m][i] = "running" /\ i \in pending /\ Set(m, i, "none") /\ UNCHANGED <<held, work, history>>
+OrphanEnd(i) == (\E m \in Outside : i \in Accepts[m]) /\ i \in thread /\ i \notin idle /\ (\A m \in Machines : q[m][i] # "running") /\ thread' = thread \ {i}
+  /\ UNCHANGED <<q, held, work, startedHeld, needless, jumped, crowded, endedUnverified, pending, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, launchedStale, idle, cleanedLive>>
 Settle(m, i) == q[m][i] = "waiting" /\ i \in merged /\ i \notin idle /\ Set(m, i, "done") /\ cleanedLive' = (cleanedLive \/ i \in idle /\ i \in thread)
   /\ UNCHANGED <<held, work, startedHeld, needless, jumped, crowded, endedUnverified, thread, pending, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, launchedStale, idle>>
 Ended(m, i) == i \in Resumes /\ q[m][i] = "waiting" /\ i \notin thread /\ i \notin idle /\ i \in pr
@@ -166,16 +170,16 @@ Mend(i) == i \in unread /\ unread' = unread \ {i} /\ UNCHANGED <<q, held, pre, u
 
 Next ==
   \/ \E m \in Machines, i \in Items :
-       Launch(m, i) \/ Relaunch(m, i) \/ Push(m, i) \/ ThreadMerge(m, i) \/ PassMerge(m, i) \/ Dequeue(m, i) \/ Observe(m, i) \/ TurnEnd(m, i) \/ Freed(m, i) \/ Die(m, i) \/ Idle(m, i) \/ Rerun(m, i) \/ Abort(m, i) \/ PreStartFail(m, i) \/ Settle(m, i)
+       Launch(m, i) \/ Relaunch(m, i) \/ Push(m, i) \/ ThreadMerge(m, i) \/ PassMerge(m, i) \/ Dequeue(m, i) \/ Observe(m, i) \/ TurnEnd(m, i) \/ Freed(m, i) \/ Die(m, i) \/ Idle(m, i) \/ Rerun(m, i) \/ Abort(m, i) \/ PreStartFail(m, i) \/ ResetQueue(m, i) \/ Settle(m, i)
        \/ Resume(m, i) \/ Unresume(m, i) \/ Unblock(m, i)
        \/ Verdict(m, i, "auto") \/ Verdict(m, i, "review") \/ Verdict(m, i, "none")
-  \/ \E i \in Items : HumanMerge(i) \/ Hold(i) \/ Unhold(i) \/ Approve(i) \/ Garble(i) \/ Mend(i) \/ Break(i) \/ Redden(i) \/ Started(i) \/ Lost(i) \/ IdleEnds(i)
+  \/ \E i \in Items : HumanMerge(i) \/ Hold(i) \/ Unhold(i) \/ Approve(i) \/ Garble(i) \/ Mend(i) \/ Break(i) \/ Redden(i) \/ Started(i) \/ Lost(i) \/ IdleEnds(i) \/ OrphanEnd(i)
      \/ Land(i) \/ Drop(i)
   \/ \E m \in Machines : Fill(m) \/ Prune(m) \/ OutsideStart(m) \/ OutsideEnd(m) \/ SibCheck(m) \/ SibReserve(m) \/ EditPolicy(m) \/ ReloadPolicy(m)
   \/ Flip
 
 Fair ==
-  /\ \A m \in Machines, i \in Items : WF_vars(Abort(m, i)) /\ WF_vars(Settle(m, i)) /\ WF_vars(Lost(i)) /\ WF_vars(Resume(m, i))
+  /\ \A m \in Machines, i \in Items : WF_vars(Abort(m, i)) /\ WF_vars(Settle(m, i)) /\ WF_vars(Lost(i)) /\ WF_vars(OrphanEnd(i)) /\ WF_vars(Resume(m, i))
        /\ WF_vars(PassMerge(m, i)) /\ WF_vars(Dequeue(m, i)) /\ WF_vars(Observe(m, i))
   /\ \A m \in Machines, i \in Items \ Idles : WF_vars(Freed(m, i))
   /\ \A m \in Machines, i \in Idles : WF_vars(Idle(m, i)) /\ WF_vars(Rerun(m, i))

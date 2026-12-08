@@ -603,6 +603,28 @@ class Launch(Case):
         self.assertEqual(b_res["got"]["waiting"], "the machine is at its thread cap: 1 active, cap 1")
         state_path = queue.global_state_path(queue.global_lock_path(pol_b))
         self.assertEqual(queue.read_global_pending(state_path), {})
+        m3 = self.root / "m3.toml"
+        r2 = str(self.root / "r-cap2")
+        m3.write_text(base.replace("threads = 3", "threads = 2").replace('root = "~/zstack/acme/app"', f'root = "{r2}"'))
+        pol_c = json.loads(json.dumps(self.pol))
+        pol_c["host"]["root"] = r2
+        pol_c["run"].update(threads=2, global_cap=True)
+        pol_c["_machine"] = {"file": str(m3), "data": queue.validate_machine(queue.read_toml(str(m3)))}
+        queue.add(pol_c, "dup-1", "do dup", 0)
+        dup_res = {}
+
+        def launch_dup(p, up):
+            (self.root / "r-cap2" / "queue.json").write_text(json.dumps({
+                "running": {}, "waiting": {}, "verdicts": {}, "done": [],
+                "tasks": {"dup-1": {"task": "do dup", "priority": 0, "preapproved": False, "at": "2026-01-01T00:00:00Z"}},
+            }))
+            dup_res["got"] = queue.step(pol_c)
+            return "t-dup", str(self.root / "wt-dup")
+        with patch.object(queue, "active_threads", return_value=set()), patch.object(queue, "launch", launch_dup):
+            got_c = queue.step(pol_c)
+        self.assertEqual(got_c["launched"]["id"], "dup-1")
+        self.assertIsNone(dup_res["got"]["launched"])
+        self.assertEqual(dup_res["got"]["waiting"], "cannot record machine reservation state, so no thread is launched")
 
     def test_prestart_failure_clears_reservation_and_orphaned_start_reconciles(self):
         base = (PKG / "config" / "machines" / "default.toml").read_text()

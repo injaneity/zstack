@@ -985,6 +985,8 @@ def record_global_pending(pol, state_path, tok, mine, ident, at, clone):
         st, _ = pending_entry_status(pol, rec, roots, configured, t3_cache)
         if st in ("pending", "error"):
             kept[k] = rec
+    if any(rec["id"] == ident and (rec["root"] == mine or rec["clone"] == clone) for rec in kept.values()):
+        return False
     kept[tok] = {"root": mine, "id": ident, "pid": os.getpid(), "at": at, "clone": clone}
     try:
         write_global_pending(state_path, kept)

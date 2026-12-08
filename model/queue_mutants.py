@@ -17,6 +17,14 @@ OUTSIDE = (
     '  Stale = {}\n  Idles = {}\n  Hooked = {"i3"}\n  Items = {"i1", "i2", "i3"}\n  Cap = 1\n  Accepts <- MCAccepts\n  Review = {"i2"}\n'
     '  Pre = {}\n  Prio <- MCPrio\n  Paged = {"i1"}\n  Queues = {}\n',
 )
+OUTSIDE_CAP2 = (
+    '  Retries = {}\n  Machines = {"mac", "linux"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n  Fills = {}\n  Outside = {}\n'
+    '  Stale = {}\n  Idles = {}\n  Hooked = {"i3"}\n  Items = {"i1", "i2", "i3"}\n  Cap = 1\n  Accepts <- MCAccepts\n  Review = {"i2"}\n'
+    '  Pre = {}\n  Prio <- MCPrio\n  Paged = {"i1"}\n  Queues = {"i1"}\n',
+    '  Retries = {}\n  Machines = {"mac"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n  Fills = {}\n  Outside = {"mac"}\n'
+    '  Stale = {}\n  Idles = {}\n  Hooked = {"i3"}\n  Items = {"i1", "i2", "i3"}\n  Cap = 2\n  Accepts <- MCAccepts\n  Review = {"i2"}\n'
+    '  Pre = {}\n  Prio <- MCPrio\n  Paged = {"i1"}\n  Queues = {}\n',
+)
 STALE = (
     '  Retries = {}\n  Machines = {"mac", "linux"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n  Fills = {}\n  Outside = {}\n'
     '  Stale = {}\n  Idles = {}\n  Hooked = {"i3"}\n  Items = {"i1", "i2", "i3"}\n  Cap = 1\n  Accepts <- MCAccepts\n  Review = {"i2"}\n'
@@ -80,19 +88,18 @@ M = [
     (
         "root-reset-hides-pending",
         "a sibling pass misses an in-flight pending reservation after a root move or queue reset",
-        [("  /\\ TotalBusy(m) < Cap\n  /\\ outside'", "  /\\ (LiveBusy(m) + outside[m]) < Cap\n  /\\ outside'")],
+        [("SibCheck(m) == m \\in Outside /\\ ~sibChecked[m] /\\ TotalBusy(m) < Cap",
+          "SibCheck(m) == m \\in Outside /\\ ~sibChecked[m] /\\ (Busy(m) + outside[m]) < Cap"),
+         ("  /\\ TotalBusy(m) < Cap\n  /\\ outside'", "  /\\ (Busy(m) + outside[m]) < Cap\n  /\\ outside'")],
         "CapHolds",
         OUTSIDE,
     ),
     (
-        "prestart-refusal-leaves-pending",
-        "a known pre-start refusal clears the local running slot without clearing the pending reservation",
-        [('PreStartFail(m, i) == q[m][i] = "running" /\\ i \\in pending /\\ Set(m, i, "none") /\\ pending\' = pending \\ {i}\n'
-          '  /\\ UNCHANGED <<held, work, startedHeld, needless, jumped, crowded, endedUnverified, thread,',
-          'PreStartFail(m, i) == q[m][i] = "running" /\\ i \\in pending /\\ Set(m, i, "none")\n'
-          '  /\\ UNCHANGED <<held, work, startedHeld, needless, jumped, crowded, endedUnverified, thread, pending,')],
+        "reset-allows-double-start",
+        "resetting the local queue row allows a second launch while the item's machine token is still pending",
+        [("  /\\ i \\notin pending /\\ i \\notin thread\n", "")],
         "OneThreadPerItem",
-        OUTSIDE,
+        OUTSIDE_CAP2,
     ),
     (
         "relaunch-ignoring-outside-threads",
