@@ -3,9 +3,9 @@ EXTENDS Naturals, FiniteSets, TLC
 
 CONSTANTS Machines, Items, Cap, Accepts, Review, Pre, Prio, NoTree, Garbles, Paged, Queues, Retries, Resumes, Hooked, Fills, Outside, Idles
 
-VARIABLES q, held, pre, unread, up, pr, status, stale, merged, inq, gone, lost, dropped, requeued, retried, broken, red, badMerge, okAtMerge, thread, pending, startedHeld, needless, jumped, crowded, endedUnverified, twoThreads, diedCleared, unmarkedCleared, refusedRerun, full, outside, launchedFull, idle, cleanedLive
+VARIABLES q, held, pre, unread, up, pr, status, stale, merged, inq, gone, lost, dropped, requeued, retried, broken, red, badMerge, okAtMerge, thread, pending, startedHeld, needless, jumped, crowded, endedUnverified, twoThreads, diedCleared, unmarkedCleared, refusedRerun, full, outside, sibChecked, launchedFull, idle, cleanedLive
 
-vars == <<q, held, pre, unread, up, pr, status, stale, merged, inq, gone, lost, dropped, requeued, retried, broken, red, badMerge, okAtMerge, thread, pending, startedHeld, needless, jumped, crowded, endedUnverified, twoThreads, diedCleared, unmarkedCleared, refusedRerun, full, outside, launchedFull, idle, cleanedLive>>
+vars == <<q, held, pre, unread, up, pr, status, stale, merged, inq, gone, lost, dropped, requeued, retried, broken, red, badMerge, okAtMerge, thread, pending, startedHeld, needless, jumped, crowded, endedUnverified, twoThreads, diedCleared, unmarkedCleared, refusedRerun, full, outside, sibChecked, launchedFull, idle, cleanedLive>>
 States == {"none", "running", "waiting", "done"}
 
 TypeOK ==
@@ -15,7 +15,7 @@ TypeOK ==
   /\ status \in [Items -> {"none", "auto", "review"}]
   /\ badMerge \in BOOLEAN /\ okAtMerge \in [Items -> BOOLEAN]
   /\ thread \subseteq Items /\ pending \subseteq Items /\ twoThreads \in BOOLEAN /\ diedCleared \in BOOLEAN /\ unmarkedCleared \in BOOLEAN /\ refusedRerun \in BOOLEAN
-  /\ full \subseteq Machines /\ outside \in [Machines -> 0..Cap] /\ launchedFull \in BOOLEAN /\ idle \subseteq Items /\ cleanedLive \in BOOLEAN
+  /\ full \subseteq Machines /\ outside \in [Machines -> 0..Cap] /\ sibChecked \in [Machines -> BOOLEAN] /\ launchedFull \in BOOLEAN /\ idle \subseteq Items /\ cleanedLive \in BOOLEAN
   /\ startedHeld \in BOOLEAN /\ needless \in BOOLEAN /\ jumped \in BOOLEAN /\ crowded \in BOOLEAN /\ endedUnverified \in BOOLEAN
 
 Init ==
@@ -25,14 +25,14 @@ Init ==
   /\ inq = {} /\ gone = {} /\ lost = {} /\ dropped = {} /\ requeued = FALSE /\ retried = {} /\ broken = {} /\ red = {}
   /\ badMerge = FALSE /\ okAtMerge = [i \in Items |-> FALSE]
   /\ thread = {} /\ pending = {} /\ twoThreads = FALSE /\ diedCleared = FALSE /\ unmarkedCleared = FALSE /\ refusedRerun = FALSE
-  /\ full = {} /\ outside = [m \in Machines |-> 0] /\ launchedFull = FALSE /\ idle = {} /\ cleanedLive = FALSE
+  /\ full = {} /\ outside = [m \in Machines |-> 0] /\ sibChecked = [m \in Machines |-> FALSE] /\ launchedFull = FALSE /\ idle = {} /\ cleanedLive = FALSE
   /\ startedHeld = FALSE /\ needless = FALSE /\ jumped = FALSE /\ crowded = FALSE /\ endedUnverified = FALSE
 
 Set(m, i, s) == q' = [q EXCEPT ![m][i] = s]
 Busy(m) == Cardinality({j \in Items : q[m][j] = "running"})
 TotalBusy(m) == Busy(m) + outside[m]
 drops == <<gone, lost, dropped, requeued, retried, broken, red>>
-work == <<pre, unread, up, full, outside, pr, status, stale, merged, inq, drops, badMerge, okAtMerge>>
+work == <<pre, unread, up, full, outside, sibChecked, pr, status, stale, merged, inq, drops, badMerge, okAtMerge>>
 history == <<startedHeld, needless, jumped, crowded, endedUnverified, thread, pending, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, idle, cleanedLive>>
 
 Ready(m, i) == q[m][i] = "none" /\ i \in Accepts[m] /\ i \notin held
@@ -59,31 +59,31 @@ Takes(m, i) == q[m][i] \in {"running", "waiting"}
 Push(m, i) == Takes(m, i) /\ i \notin NoTree /\ i \notin merged
   /\ pr' = pr \cup {i} /\ status' = [status EXCEPT ![i] = "none"] /\ stale' = stale \cup {i}
   /\ inq' = inq \ {i} /\ gone' = gone \ {i} /\ dropped' = dropped \ {i} /\ retried' = retried \ {i} /\ broken' = broken \ {i} /\ red' = red \ {i}
-  /\ UNCHANGED <<q, held, pre, unread, up, full, outside, merged, lost, requeued, badMerge, okAtMerge, history>>
+  /\ UNCHANGED <<q, held, pre, unread, up, full, outside, sibChecked, merged, lost, requeued, badMerge, okAtMerge, history>>
 Verdict(m, i, v) == Takes(m, i) /\ i \in pr /\ i \notin merged
   /\ status' = [status EXCEPT ![i] = v] /\ stale' = stale \ {i}
-  /\ UNCHANGED <<q, held, pre, unread, up, full, outside, pr, merged, inq, drops, badMerge, okAtMerge, history>>
+  /\ UNCHANGED <<q, held, pre, unread, up, full, outside, sibChecked, pr, merged, inq, drops, badMerge, okAtMerge, history>>
 
 Open(i) == status[i] # "none" /\ ~NeedsPerson(i) /\ i \notin held /\ i \notin broken
   /\ i \notin red
 MayMerge(i, who) == status[i] # "none" /\ i \notin stale /\ ~NeedsPerson(i) /\ i \notin held /\ ~Stands(i) /\ i \notin broken /\ i \notin red /\ (who = "pass" => i \notin Review)
 Merge(i, who) == i \in pr /\ i \notin merged /\ merged' = merged \cup {i} /\ badMerge' = (badMerge \/ (who # "human" /\ ~MayMerge(i, who)))
   /\ inq' = inq \ {i}
-  /\ unread' = unread \ {i} /\ UNCHANGED <<q, held, pre, up, full, outside, pr, status, stale, drops, okAtMerge, history>>
+  /\ unread' = unread \ {i} /\ UNCHANGED <<q, held, pre, up, full, outside, sibChecked, pr, status, stale, drops, okAtMerge, history>>
 Enqueue(i) == inq' = inq \cup {i} /\ okAtMerge' = [okAtMerge EXCEPT ![i] = MayMerge(i, "pass")] /\ requeued' = (requeued \/ i \in gone /\ (i \notin Retries \/ i \in retried))
   /\ retried' = retried \cup ({i} \cap gone) /\ gone' = gone \ {i} /\ dropped' = dropped \ {i}
-  /\ unread' = unread \ {i} /\ UNCHANGED <<q, held, pre, up, full, outside, pr, status, stale, merged, lost, broken, red, badMerge, history>>
+  /\ unread' = unread \ {i} /\ UNCHANGED <<q, held, pre, up, full, outside, sibChecked, pr, status, stale, merged, lost, broken, red, badMerge, history>>
 MergeOrQueue(i) == IF i \in Queues THEN Enqueue(i) ELSE Merge(i, "pass")
 ThreadMerge(m, i) == Takes(m, i) /\ Open(i) /\ ~Stands(i) /\ Merge(i, "thread")
 PassReady(m, i) == q[m][i] = "waiting" /\ i \in pr /\ i \notin merged /\ Open(i) /\ i \notin Review /\ i \notin unread /\ i \notin inq /\ i \notin lost /\ ~Stands(i)
 PassMerge(m, i) == PassReady(m, i) /\ MergeOrQueue(i)
-Dequeue(m, i) == q[m][i] = "waiting" /\ i \in inq /\ i \in held /\ inq' = inq \ {i} /\ UNCHANGED <<q, held, pre, unread, up, full, outside, pr, status, stale, merged, drops, badMerge, okAtMerge, history>>
+Dequeue(m, i) == q[m][i] = "waiting" /\ i \in inq /\ i \in held /\ inq' = inq \ {i} /\ UNCHANGED <<q, held, pre, unread, up, full, outside, sibChecked, pr, status, stale, merged, drops, badMerge, okAtMerge, history>>
 Land(i) == i \in inq /\ i \notin merged /\ merged' = merged \cup {i} /\ badMerge' = (badMerge \/ ~okAtMerge[i]) /\ inq' = inq \ {i}
-  /\ UNCHANGED <<q, held, pre, unread, up, full, outside, pr, status, stale, drops, okAtMerge, history>>
+  /\ UNCHANGED <<q, held, pre, unread, up, full, outside, sibChecked, pr, status, stale, drops, okAtMerge, history>>
 Drop(i) == i \in inq /\ inq' = inq \ {i} /\ gone' = gone \cup {i} /\ lost' = lost \cup {i}
-  /\ UNCHANGED <<q, held, pre, unread, up, full, outside, pr, status, stale, merged, dropped, requeued, retried, broken, red, badMerge, okAtMerge, history>>
+  /\ UNCHANGED <<q, held, pre, unread, up, full, outside, sibChecked, pr, status, stale, merged, dropped, requeued, retried, broken, red, badMerge, okAtMerge, history>>
 Observe(m, i) == q[m][i] = "waiting" /\ i \in lost /\ lost' = lost \ {i} /\ dropped' = dropped \cup ({i} \cap gone)
-  /\ UNCHANGED <<q, held, pre, unread, up, full, outside, pr, status, stale, merged, inq, gone, requeued, retried, broken, red, badMerge, okAtMerge, history>>
+  /\ UNCHANGED <<q, held, pre, unread, up, full, outside, sibChecked, pr, status, stale, merged, inq, gone, requeued, retried, broken, red, badMerge, okAtMerge, history>>
 HumanMerge(i) == (\E m \in Machines : Takes(m, i)) /\ Merge(i, "human")
 
 Unverified(i) == i \in pr /\ i \notin merged /\ i \in stale
@@ -128,26 +128,33 @@ Stuck(m, i) == Ended(m, i) /\ i \notin merged /\ i \notin held /\ i \notin inq
 Resume(m, i) == Stuck(m, i) /\ Set(m, i, "none") /\ needless' = (needless \/ ~Needed(i))
   /\ UNCHANGED <<held, work, startedHeld, jumped, crowded, endedUnverified, thread, pending, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, idle, cleanedLive>>
 Unblock(m, i) == q[m][i] = "waiting" /\ i \in Hooked /\ i \notin pr /\ i \notin idle /\ pre' = pre \cup {i} /\ Set(m, i, "none")
-  /\ UNCHANGED <<held, unread, up, full, outside, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
+  /\ UNCHANGED <<held, unread, up, full, outside, sibChecked, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
 Unresume(m, i) == i \in Resumes /\ q[m][i] = "none" /\ i \in pr /\ i \notin pending /\ Set(m, i, "waiting")
   /\ UNCHANGED <<held, work, history>>
 
-Flip == up' = ~up /\ UNCHANGED <<q, held, pre, unread, full, outside, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
+Flip == up' = ~up /\ UNCHANGED <<q, held, pre, unread, full, outside, sibChecked, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
 Hold(i) == i \notin held /\ held' = held \cup {i} /\ UNCHANGED <<q, work, history>>
 Unhold(i) == i \in held /\ held' = held \ {i} /\ UNCHANGED <<q, work, history>>
-Approve(i) == i \notin pre /\ pre' = pre \cup {i} /\ UNCHANGED <<q, held, unread, up, full, outside, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
-Garble(i) == i \in Garbles /\ i \in pr /\ i \notin merged /\ (\E m \in Machines : q[m][i] = "waiting") /\ i \notin unread /\ unread' = unread \cup {i} /\ UNCHANGED <<q, held, pre, up, full, outside, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
+Approve(i) == i \notin pre /\ pre' = pre \cup {i} /\ UNCHANGED <<q, held, unread, up, full, outside, sibChecked, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
+Garble(i) == i \in Garbles /\ i \in pr /\ i \notin merged /\ (\E m \in Machines : q[m][i] = "waiting") /\ i \notin unread /\ unread' = unread \cup {i} /\ UNCHANGED <<q, held, pre, up, full, outside, sibChecked, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
 Break(i) == i \in Resumes /\ i \in pr /\ i \notin merged /\ i \notin broken /\ broken' = broken \cup {i}
-  /\ UNCHANGED <<q, held, pre, unread, up, full, outside, pr, status, stale, merged, inq, gone, lost, dropped, requeued, retried, red, badMerge, okAtMerge, history>>
+  /\ UNCHANGED <<q, held, pre, unread, up, full, outside, sibChecked, pr, status, stale, merged, inq, gone, lost, dropped, requeued, retried, red, badMerge, okAtMerge, history>>
 Redden(i) == i \in Resumes /\ i \in pr /\ i \notin merged /\ i \notin red /\ red' = red \cup {i}
-  /\ UNCHANGED <<q, held, pre, unread, up, full, outside, pr, status, stale, merged, inq, gone, lost, dropped, requeued, retried, broken, badMerge, okAtMerge, history>>
-Fill(m) == m \in Fills /\ m \notin full /\ full' = full \cup {m} /\ UNCHANGED <<q, held, pre, unread, up, outside, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
-Prune(m) == m \in full /\ full' = full \ {m} /\ UNCHANGED <<q, held, pre, unread, up, outside, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
+  /\ UNCHANGED <<q, held, pre, unread, up, full, outside, sibChecked, pr, status, stale, merged, inq, gone, lost, dropped, requeued, retried, broken, badMerge, okAtMerge, history>>
+Fill(m) == m \in Fills /\ m \notin full /\ full' = full \cup {m} /\ UNCHANGED <<q, held, pre, unread, up, outside, sibChecked, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
+Prune(m) == m \in full /\ full' = full \ {m} /\ UNCHANGED <<q, held, pre, unread, up, outside, sibChecked, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
 OutsideStart(m) == m \in Outside /\ outside[m] < Cap /\ outside' = [outside EXCEPT ![m] = @ + 1]
-  /\ UNCHANGED <<q, held, pre, unread, up, full, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
+  /\ UNCHANGED <<q, held, pre, unread, up, full, sibChecked, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
 OutsideEnd(m) == outside[m] > 0 /\ outside' = [outside EXCEPT ![m] = @ - 1]
-  /\ UNCHANGED <<q, held, pre, unread, up, full, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
-Mend(i) == i \in unread /\ unread' = unread \ {i} /\ UNCHANGED <<q, held, pre, up, full, outside, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
+  /\ UNCHANGED <<q, held, pre, unread, up, full, sibChecked, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
+SibCheck(m) == m \in Outside /\ ~sibChecked[m] /\ TotalBusy(m) < Cap /\ sibChecked' = [sibChecked EXCEPT ![m] = TRUE]
+  /\ UNCHANGED <<q, held, pre, unread, up, full, outside, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
+SibReserve(m) == m \in Outside /\ sibChecked[m] /\ outside[m] < Cap
+  /\ TotalBusy(m) < Cap
+  /\ outside' = [outside EXCEPT ![m] = @ + 1] /\ sibChecked' = [sibChecked EXCEPT ![m] = FALSE]
+  /\ crowded' = (crowded \/ TotalBusy(m) >= Cap)
+  /\ UNCHANGED <<q, held, pre, unread, up, full, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, startedHeld, needless, jumped, endedUnverified, thread, pending, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, idle, cleanedLive>>
+Mend(i) == i \in unread /\ unread' = unread \ {i} /\ UNCHANGED <<q, held, pre, up, full, outside, sibChecked, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
 
 Next ==
   \/ \E m \in Machines, i \in Items :
@@ -156,7 +163,7 @@ Next ==
        \/ Verdict(m, i, "auto") \/ Verdict(m, i, "review") \/ Verdict(m, i, "none")
   \/ \E i \in Items : HumanMerge(i) \/ Hold(i) \/ Unhold(i) \/ Approve(i) \/ Garble(i) \/ Mend(i) \/ Break(i) \/ Redden(i) \/ Started(i) \/ Lost(i) \/ IdleEnds(i)
      \/ Land(i) \/ Drop(i)
-  \/ \E m \in Machines : Fill(m) \/ Prune(m) \/ OutsideStart(m) \/ OutsideEnd(m)
+  \/ \E m \in Machines : Fill(m) \/ Prune(m) \/ OutsideStart(m) \/ OutsideEnd(m) \/ SibCheck(m) \/ SibReserve(m)
   \/ Flip
 
 Fair ==

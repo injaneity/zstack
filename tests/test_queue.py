@@ -320,7 +320,7 @@ class Launch(Case):
         subprocess.run(["git", "-C", str(clone), "commit", "-q", "-m", "init"], check=True)
         subprocess.run(["git", "-C", str(clone), "remote", "add", "origin", str(remote)], check=True)
         subprocess.run(["git", "-C", str(clone), "push", "-q", "-u", "origin", "main"], check=True)
-        wts = {name: self.root / f"wt-{name}" for name in ("done", "active", "dirty", "ahead", "human")}
+        wts = {name: self.root / f"wt-{name}" for name in ("done", "active", "dirty", "ahead", "human", "hidden", "locked")}
         for name, path in wts.items():
             subprocess.run(["git", "-C", str(clone), "worktree", "add", "-q", "-b", f"br-{name}", str(path), "main"], check=True)
         (wts["done"] / "target").mkdir()
@@ -328,6 +328,11 @@ class Launch(Case):
         (wts["dirty"] / "target").mkdir()
         (wts["dirty"] / "target" / "keep").write_text("keep-ignored")
         (wts["dirty"] / "untracked.txt").write_text("keep")
+        (wts["hidden"] / "untracked.txt").write_text("keep-hidden")
+        subprocess.run(["git", "-C", str(wts["hidden"]), "config", "--local", "status.showUntrackedFiles", "no"], check=True)
+        (wts["locked"] / "target").mkdir()
+        (wts["locked"] / "target" / "keep").write_text("keep-locked-ignored")
+        subprocess.run(["git", "-C", str(clone), "worktree", "lock", str(wts["locked"])], check=True)
         (wts["ahead"] / "target").mkdir()
         (wts["ahead"] / "target" / "keep").write_text("keep-ignored")
         (wts["ahead"] / "f.txt").write_text("new\n")
@@ -340,6 +345,8 @@ class Launch(Case):
             ("thread:delegated-task:done", wts["done"], "completed"),
             ("thread:delegated-task:active", wts["active"], "running"),
             ("thread:delegated-task:dirty", wts["dirty"], "completed"),
+            ("thread:delegated-task:hidden", wts["hidden"], "completed"),
+            ("thread:delegated-task:locked", wts["locked"], "completed"),
             ("thread:delegated-task:ahead", wts["ahead"], "completed"),
             ("regular-thread", wts["human"], "completed"),
         ]
@@ -357,10 +364,12 @@ class Launch(Case):
         self.assertIsNone(got["launched"])
         self.assertIn("below its disk floor", got["waiting"])
         self.assertFalse(wts["done"].exists())
-        for keep in ("active", "dirty", "ahead", "human"):
+        for keep in ("active", "dirty", "ahead", "human", "hidden", "locked"):
             self.assertTrue(wts[keep].exists(), keep)
         self.assertTrue((wts["dirty"] / "target" / "keep").exists())
         self.assertTrue((wts["ahead"] / "target" / "keep").exists())
+        self.assertTrue((wts["hidden"] / "untracked.txt").exists())
+        self.assertTrue((wts["locked"] / "target" / "keep").exists())
 
     def test_active_threads_counts_running_delegates_skips_unregistered_siblings_and_fails_closed_on_bad_db(self):
         db = self.root / "statev2.sqlite"
@@ -420,6 +429,8 @@ class Launch(Case):
                 t.join()
         launched = [r["launched"]["id"] for r in results if r["launched"]]
         self.assertEqual(len(launched), 1, results)
+        with patch.dict(os.environ, {"ONIGIRI_ROOT": str(self.root / "override")}), self.assertRaisesRegex(queue.Refused, "ONIGIRI_ROOT"):
+            queue.step(pol_a)
 
     def test_host_probes_parse_meminfo_loadavg_and_proc_without_crashing(self):
         info = queue.mem_info()
@@ -696,10 +707,10 @@ class Approve(Case):
         self.assertTrue(got["waiting"].startswith("the machine is below its disk floor: 0G free at "), got["waiting"])
 
     def test_nothing_is_launched_when_memory_swap_or_load_exceeds_headroom_while_settle_still_runs(self):
-        self.pol["run"].update(threads=5, mem_floor_gb=4, swap_ceiling_pct=50, load_ceiling=6)
         self.waiting()
         queue.approve(self.pol, "a")
         self.add("b")
+        self.pol["run"].update(threads=5, mem_floor_gb=4, swap_ceiling_pct=50, load_ceiling=6)
         low_mem = {"total": 16 * 2**30, "available": 3 * 2**30, "swap_total": 4 * 2**30, "swap_free": 4 * 2**30}
         high_swap = {"total": 16 * 2**30, "available": 10 * 2**30, "swap_total": 4 * 2**30, "swap_free": 2 * 2**30}
         healthy = {"total": 16 * 2**30, "available": 10 * 2**30, "swap_total": 4 * 2**30, "swap_free": 3 * 2**30}

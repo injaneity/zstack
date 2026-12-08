@@ -38,7 +38,14 @@ M = [
     (
         "launch-ignoring-outside-threads",
         "the pass launches a thread while active threads outside the queue already fill run.threads",
-        [("  /\\ TotalBusy(m) < Cap\n", "  /\\ Busy(m) < Cap\n")],
+        [("  /\\ TotalBusy(m) < Cap\n  /\\ m \\notin full", "  /\\ Busy(m) < Cap\n  /\\ m \\notin full")],
+        "CapHolds",
+        OUTSIDE,
+    ),
+    (
+        "sibling-reservation-race",
+        "a sibling pass reserves a slot from a stale capacity check without holding the machine lock",
+        [("  /\\ TotalBusy(m) < Cap\n  /\\ outside'", "  /\\ outside'")],
         "CapHolds",
         OUTSIDE,
     ),
@@ -199,7 +206,8 @@ M = [
         [('/\\ i \\notin thread /\\ i \\notin pending /\\ Set', '/\\ i \\notin thread /\\ Set')],
         "OneThreadPerItem",
     ),
-    ("launch-past-the-cap", "a thread is launched with the machine at its cap", [("  /\\ TotalBusy(m) < Cap\n", "")], "CapHolds"),
+    ("launch-past-the-cap", "a thread is launched with the machine at its cap",
+     [("  /\\ TotalBusy(m) < Cap\n  /\\ m \\notin full", "  /\\ m \\notin full")], "CapHolds"),
     (
         "start-a-held-item",
         "an item is launched while it is held",
@@ -277,8 +285,8 @@ M = [
         [('Resume(m, i) == Stuck(m, i) /\\ Set(m, i, "none") /\\ needless\' = (needless \\/ ~Needed(i))\n'
           '  /\\ UNCHANGED <<held, work, ',
           'Resume(m, i) == Stuck(m, i) /\\ Set(m, i, "none") /\\ needless\' = (needless \\/ ~Needed(i)) /\\ dropped\' = dropped \\ {i}\n'
-          '  /\\ UNCHANGED <<held, pre, unread, up, full, outside, pr, status, stale, merged, inq, gone, lost, requeued, retried, broken, red, '
-          'badMerge, okAtMerge, ')],
+          '  /\\ UNCHANGED <<held, pre, unread, up, full, outside, sibChecked, pr, status, stale, merged, inq, gone, lost, requeued, '
+          'retried, broken, red, badMerge, okAtMerge, ')],
         "ASecondDropIsNotQueued",
         RESUMES,
     ),

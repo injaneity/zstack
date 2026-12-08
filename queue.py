@@ -300,6 +300,8 @@ def load(want=None):
                 "both pick up unlabelled items" if v.get("unlabelled") and place["unlabelled"] else None
             if clash:
                 raise Refused(f"machines/{mine} and machines/{f} overlap on {name}: {clash}, so two machines would take one item")
+    if os.environ.get("ONIGIRI_ROOT") and machine["run"].get("global_cap"):
+        raise Refused("ONIGIRI_ROOT cannot be used with run.global_cap, since sibling passes would not share its state root")
     root = (os.environ.get("ONIGIRI_ROOT") or place["root"]).rstrip("/")
     return {"schema": 1, **{k: machine[k] for k in MACHINE}, **{k: project[k] for k in REPO if k in project},
             "merge": {"repo": name, **project["merge"]}, "repos": known,
@@ -1016,6 +1018,8 @@ def step(pol):
         said = {"launched": None, "waiting": waiting, "cleared": cleared, "kept": kept, "skipped": skipped}
         return (up, said), bool(gone or up) or json.dumps(q, sort_keys=True) != was
     if pol["run"].get("global_cap"):
+        if os.environ.get("ONIGIRI_ROOT"):
+            raise Refused("ONIGIRI_ROOT cannot be used with run.global_cap, since sibling passes would not share its state root")
         lock_path = global_lock_path(pol)
         os.makedirs(os.path.dirname(lock_path), exist_ok=True)
         with open(lock_path, "w") as mlock:
@@ -1717,6 +1721,24 @@ def delegate_worktrees():
     )
 
 
+def unlocked_worktrees(clone):
+    rc, out = git("-C", clone, "worktree", "list", "--porcelain")
+    if rc:
+        return None
+    found = set()
+    path, locked_wt = None, False
+    for line in out.splitlines() + [""]:
+        if not line.strip():
+            if path and path != clone and not locked_wt:
+                found.add(path)
+            path, locked_wt = None, False
+        elif line.startswith("worktree "):
+            path = os.path.realpath(line[len("worktree "):])
+        elif line == "locked" or line.startswith("locked "):
+            locked_wt = True
+    return found
+
+
 def prune_delegates(pol, q):
     if not pol["run"].get("prune_delegates"):
         return []
@@ -1727,22 +1749,21 @@ def prune_delegates(pol, q):
                 held.add(os.path.realpath(os.path.expanduser(it["worktree"])))
             for k in it.get("kept") or ():
                 held.add(os.path.realpath(os.path.expanduser(k)))
+    clone = os.path.realpath(os.path.expanduser(pol["host"]["clone"]))
+    unlocked = unlocked_worktrees(clone)
+    if not unlocked:
+        return []
     pruned = []
     for wt in delegate_worktrees():
-        if wt in held:
+        if wt in held or wt not in unlocked or not os.path.isdir(wt):
             continue
-        try:
-            clone, path = listed(pol, wt)
-        except Refused:
-            continue
-        if not path:
-            continue
-        dirty, ahead = git("-C", path, "status", "--porcelain"), git("-C", path, "rev-list", "-1", "HEAD", "--not", "--remotes")
+        dirty = git("-C", wt, "status", "--porcelain", "--untracked-files=all")
+        ahead = git("-C", wt, "rev-list", "-1", "HEAD", "--not", "--remotes")
         if dirty[0] or ahead[0] or dirty[1].strip() or ahead[1].strip():
             continue
-        git("-C", path, "clean", "-Xfdq")
-        if not git("-C", clone, "worktree", "remove", path)[0]:
-            pruned.append(path)
+        git("-C", wt, "clean", "-Xfdq")
+        if not git("-C", clone, "worktree", "remove", wt)[0]:
+            pruned.append(wt)
     return pruned
 
 
