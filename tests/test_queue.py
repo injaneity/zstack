@@ -430,6 +430,11 @@ class Launch(Case):
                 (sib / "queue.json").write_bytes(raw)
                 got = queue.step(self.pol)
                 self.assertEqual((got["launched"], got["waiting"]), want, raw)
+            (sib / "queue.json").unlink()
+            os.symlink(str(sib / "nowhere"), sib / "queue.json")
+            got = queue.step(self.pol)
+            self.assertEqual((got["launched"], got["waiting"]), want)
+            (sib / "queue.json").unlink()
             (sib / "queue.json").write_text('{"running":{}}')
             os.chmod(sib, 0)
             self.addCleanup(lambda: os.chmod(sib, 0o700))
@@ -437,6 +442,47 @@ class Launch(Case):
                 got = queue.step(self.pol)
                 self.assertEqual((got["launched"], got["waiting"]), want)
             os.chmod(sib, 0o700)
+        with patch.object(queue, "machine_places", return_value=None), patch.object(queue, "active_threads", return_value=set()):
+            got = queue.step(self.pol)
+            self.assertEqual((got["launched"], got["waiting"]),
+                             (None, "cannot lock the machine queue across sibling repos, so no thread is launched"))
+
+    def test_inaccessible_first_sibling_root_still_settles_locally_without_launching(self):
+        first = self.root / "00-inaccessible"
+        mine = self.root / "99-mine"
+        first.mkdir()
+        mine.mkdir()
+        self.pol["host"]["root"] = str(mine)
+        self.pol["run"].update(threads=1, global_cap=True)
+        self.add("a")
+        places = {"acme/first": {"clone": "/tmp/f", "root": str(first)}, "acme/mine": {"clone": "/tmp/m", "root": str(mine)}}
+        os.chmod(first, 0)
+        self.addCleanup(lambda: os.chmod(first, 0o700))
+        if os.geteuid() != 0:
+            with patch.object(queue, "machine_places", return_value=places), patch.object(queue, "active_threads", return_value=set()), \
+                    patch.object(queue, "settle", return_value=([{"id": "done", "why": "merged"}], [])) as mock_settle:
+                got = queue.step(self.pol)
+            self.assertEqual(mock_settle.call_count, 1)
+            self.assertEqual((got["launched"], got["cleared"]), (None, [{"id": "done", "why": "merged"}]))
+            self.assertEqual(got["waiting"], "cannot lock the machine queue across sibling repos, so no thread is launched")
+        os.chmod(first, 0o700)
+
+    def test_heavy_running_handles_non_utf8_proc_comm(self):
+        real_open = open
+        real_listdir = os.listdir
+        real_isdir = os.path.isdir
+        fake_pid = "999999"
+
+        def fake_open(path, mode="r", *a, **kw):
+            if path == f"/proc/{fake_pid}/comm":
+                return io.BytesIO(b"chrome\xc3\n")
+            if path == f"/proc/{fake_pid}/cmdline":
+                return io.BytesIO(b"")
+            return real_open(path, mode, *a, **kw)
+        with patch.object(os.path, "isdir", lambda p: True if p == "/proc" else real_isdir(p)), \
+                patch.object(os, "listdir", lambda p: [fake_pid] if p == "/proc" else real_listdir(p)), \
+                patch("builtins.open", fake_open):
+            self.assertEqual(queue.heavy_running(["chrome"]), ["chrome"])
 
     def test_global_cap_serializes_concurrent_sibling_repo_passes_with_machine_lock(self):
         pol_a = json.loads(json.dumps(self.pol))

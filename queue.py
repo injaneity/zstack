@@ -765,7 +765,11 @@ def heavy_running(patterns):
         if not pid.isdigit() or pid in skip_pids:
             continue
         base = os.path.join("/proc", pid)
-        comm = (read_text(os.path.join(base, "comm")) or "").strip().lower()
+        try:
+            with open(os.path.join(base, "comm"), "rb") as f:
+                comm = f.read().decode("utf-8", "replace").strip().lower()
+        except OSError:
+            comm = ""
         try:
             with open(os.path.join(base, "cmdline"), "rb") as f:
                 args = [x.decode("utf-8", "replace") for x in f.read().split(b"\x00") if x]
@@ -794,10 +798,10 @@ def t3_db():
 
 def machine_places():
     try:
-        places = read_toml(machine_file()).get("repos")
-        return places if isinstance(places, dict) else {}
+        places = validate_machine(read_toml(machine_file())).get("repos")
+        return places if isinstance(places, dict) else None
     except Refused:
-        return {}
+        return None
 
 
 def active_threads(pol):
@@ -839,18 +843,24 @@ def active_threads(pol):
 
 
 def global_lock_path(pol):
+    places = machine_places()
+    if places is None:
+        return None
     roots = {os.path.realpath(root(pol))}
-    for place in machine_places().values():
+    for place in places.values():
         if isinstance(place, dict) and isinstance(place.get("root"), str):
             roots.add(os.path.realpath(os.path.expanduser(place["root"])))
     return os.path.join(min(roots), "machine.lock")
 
 
 def all_tracked(pol, q):
+    places = machine_places()
+    if places is None:
+        return None
     tracked = {it["thread"] for it in q["running"].values() if it.get("thread")}
     pending = sum(not it.get("thread") for it in q["running"].values())
     mine = os.path.realpath(root(pol))
-    for place in machine_places().values():
+    for place in places.values():
         if not isinstance(place, dict) or not isinstance(place.get("root"), str):
             continue
         other = os.path.realpath(os.path.expanduser(place["root"]))
@@ -861,6 +871,8 @@ def all_tracked(pol, q):
             with open(qpath, "rb") as f:
                 data = json.loads(f.read().decode("utf-8"))
         except FileNotFoundError:
+            if os.path.lexists(qpath):
+                return None
             continue
         except (OSError, UnicodeDecodeError, ValueError):
             return None
@@ -1036,10 +1048,30 @@ def step(pol):
         if os.environ.get("ONIGIRI_ROOT"):
             raise Refused("ONIGIRI_ROOT cannot be used with run.global_cap, since sibling passes would not share its state root")
         lock_path = global_lock_path(pol)
-        os.makedirs(os.path.dirname(lock_path), exist_ok=True)
-        with open(lock_path, "w") as mlock:
-            fcntl.flock(mlock, fcntl.LOCK_EX)
-            up, out = locked(pol, intend)
+        mlock = None
+        if lock_path:
+            try:
+                os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+                mlock = open(lock_path, "w")
+                fcntl.flock(mlock, fcntl.LOCK_EX)
+            except OSError:
+                if mlock:
+                    mlock.close()
+                mlock = None
+        if mlock:
+            try:
+                up, out = locked(pol, intend)
+            finally:
+                mlock.close()
+        else:
+            def settle_blocked(q):
+                was = json.dumps(q, sort_keys=True)
+                unresume(q)
+                cleared, kept = settle(pol, q)
+                said = {"launched": None, "waiting": "cannot lock the machine queue across sibling repos, so no thread is launched",
+                        "cleared": cleared, "kept": kept, "skipped": {}}
+                return (None, said), json.dumps(q, sort_keys=True) != was
+            up, out = locked(pol, settle_blocked)
     else:
         up, out = locked(pol, intend)
     if not up:
