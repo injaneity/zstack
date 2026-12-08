@@ -320,7 +320,7 @@ class Launch(Case):
         subprocess.run(["git", "-C", str(clone), "commit", "-q", "-m", "init"], check=True)
         subprocess.run(["git", "-C", str(clone), "remote", "add", "origin", str(remote)], check=True)
         subprocess.run(["git", "-C", str(clone), "push", "-q", "-u", "origin", "main"], check=True)
-        wts = {name: self.root / f"wt-{name}" for name in ("done", "active", "dirty", "ahead", "human", "hidden", "locked")}
+        wts = {name: self.root / f"wt-{name}" for name in ("done", "active", "dirty", "ahead", "human", "hidden", "locked", "assumed")}
         for name, path in wts.items():
             subprocess.run(["git", "-C", str(clone), "worktree", "add", "-q", "-b", f"br-{name}", str(path), "main"], check=True)
         (wts["done"] / "target").mkdir()
@@ -333,6 +333,8 @@ class Launch(Case):
         (wts["locked"] / "target").mkdir()
         (wts["locked"] / "target" / "keep").write_text("keep-locked-ignored")
         subprocess.run(["git", "-C", str(clone), "worktree", "lock", str(wts["locked"])], check=True)
+        subprocess.run(["git", "-C", str(wts["assumed"]), "update-index", "--assume-unchanged", "f.txt"], check=True)
+        (wts["assumed"] / "f.txt").write_text("local edit\n")
         (wts["ahead"] / "target").mkdir()
         (wts["ahead"] / "target" / "keep").write_text("keep-ignored")
         (wts["ahead"] / "f.txt").write_text("new\n")
@@ -347,6 +349,7 @@ class Launch(Case):
             ("thread:delegated-task:dirty", wts["dirty"], "completed"),
             ("thread:delegated-task:hidden", wts["hidden"], "completed"),
             ("thread:delegated-task:locked", wts["locked"], "completed"),
+            ("thread:delegated-task:assumed", wts["assumed"], "completed"),
             ("thread:delegated-task:ahead", wts["ahead"], "completed"),
             ("regular-thread", wts["human"], "completed"),
         ]
@@ -364,12 +367,13 @@ class Launch(Case):
         self.assertIsNone(got["launched"])
         self.assertIn("below its disk floor", got["waiting"])
         self.assertFalse(wts["done"].exists())
-        for keep in ("active", "dirty", "ahead", "human", "hidden", "locked"):
+        for keep in ("active", "dirty", "ahead", "human", "hidden", "locked", "assumed"):
             self.assertTrue(wts[keep].exists(), keep)
         self.assertTrue((wts["dirty"] / "target" / "keep").exists())
         self.assertTrue((wts["ahead"] / "target" / "keep").exists())
         self.assertTrue((wts["hidden"] / "untracked.txt").exists())
         self.assertTrue((wts["locked"] / "target" / "keep").exists())
+        self.assertEqual((wts["assumed"] / "f.txt").read_text(), "local edit\n")
 
     def test_active_threads_counts_running_delegates_skips_unregistered_siblings_and_fails_closed_on_bad_db(self):
         db = self.root / "statev2.sqlite"
@@ -417,13 +421,22 @@ class Launch(Case):
     def test_malformed_sibling_queue_file_blocks_global_cap_launches(self):
         sib = self.root / "sibling"
         sib.mkdir()
-        (sib / "queue.json").write_text("{not json")
         self.pol["run"].update(threads=1, global_cap=True)
         self.add("a")
         places = {"acme/app": {"clone": "/tmp/a", "root": str(self.root)}, "acme/sib": {"clone": "/tmp/b", "root": str(sib)}}
+        want = (None, "cannot read a sibling queue state, so no thread is launched")
         with patch.object(queue, "machine_places", return_value=places), patch.object(queue, "active_threads", return_value=set()):
-            got = queue.step(self.pol)
-        self.assertEqual((got["launched"], got["waiting"]), (None, "cannot read a sibling queue state, so no thread is launched"))
+            for raw in (b"{not json", b"\xff\xfe", b'{"running":{"in-flight":null}}', b'{"running":{"in-flight":{"thread":123}}}'):
+                (sib / "queue.json").write_bytes(raw)
+                got = queue.step(self.pol)
+                self.assertEqual((got["launched"], got["waiting"]), want, raw)
+            (sib / "queue.json").write_text('{"running":{}}')
+            os.chmod(sib, 0)
+            self.addCleanup(lambda: os.chmod(sib, 0o700))
+            if os.geteuid() != 0:
+                got = queue.step(self.pol)
+                self.assertEqual((got["launched"], got["waiting"]), want)
+            os.chmod(sib, 0o700)
 
     def test_global_cap_serializes_concurrent_sibling_repo_passes_with_machine_lock(self):
         pol_a = json.loads(json.dumps(self.pol))

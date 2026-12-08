@@ -857,20 +857,25 @@ def all_tracked(pol, q):
         if other == mine:
             continue
         qpath = os.path.join(other, "queue.json")
-        if not os.path.lexists(qpath):
-            continue
-        raw = read_text(qpath)
-        if raw is None:
-            return None
         try:
-            data = json.loads(raw)
-        except ValueError:
+            with open(qpath, "rb") as f:
+                data = json.loads(f.read().decode("utf-8"))
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeDecodeError, ValueError):
             return None
         if not isinstance(data, dict) or not isinstance(data.get("running"), dict):
             return None
-        running = data["running"]
-        tracked |= {it["thread"] for it in running.values() if isinstance(it, dict) and it.get("thread")}
-        pending += sum(isinstance(it, dict) and not it.get("thread") for it in running.values())
+        for it in data["running"].values():
+            if not isinstance(it, dict):
+                return None
+            tid = it.get("thread")
+            if tid is None:
+                pending += 1
+            elif isinstance(tid, str) and tid:
+                tracked.add(tid)
+            else:
+                return None
     return tracked, pending
 
 
@@ -1769,6 +1774,9 @@ def prune_delegates(pol, q):
             continue
         ahead = git("-C", wt, "rev-list", "-1", "HEAD", "--not", "--remotes")
         if ahead[0] or ahead[1].strip():
+            continue
+        flags = git("-C", wt, "ls-files", "-v")
+        if flags[0] or any(line[:1].islower() or line[:1] == "S" for line in flags[1].splitlines()):
             continue
         if not git("-C", clone, "-c", "status.showUntrackedFiles=all", "worktree", "remove", wt)[0]:
             pruned.append(wt)
