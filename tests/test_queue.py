@@ -447,6 +447,29 @@ class Launch(Case):
             self.assertEqual((got["launched"], got["waiting"]),
                              (None, "cannot lock the machine queue across sibling repos, so no thread is launched"))
 
+    def test_pinned_machine_file_fails_closed_when_removed_corrupted_or_changed(self):
+        mfile = self.root / "box.toml"
+        base = (PKG / "config" / "machines" / "default.toml").read_text()
+        mfile.write_text(base.replace('root = "~/zstack/acme/app"', f'root = "{self.root / "r1"}"'))
+        pol = json.loads(json.dumps(self.pol))
+        pol["host"]["root"] = str(self.root / "r1")
+        pol["run"].update(threads=1, global_cap=True)
+        pol["_machine"] = {"file": str(mfile), "repos": {"acme/app": {"clone": "~/work/app", "root": str(self.root / "r1")}}}
+        queue.add(pol, "a", "do a", 0)
+        want = "cannot lock the machine queue across sibling repos, so no thread is launched"
+        mfile.write_text(base.replace('root = "~/zstack/acme/app"', f'root = "{self.root / "r2"}"'))
+        with patch.object(queue, "active_threads", return_value=set()):
+            got = queue.step(pol)
+        self.assertEqual((got["launched"], got["waiting"]), (None, want))
+        mfile.write_bytes(b"\xff\xfe")
+        with patch.object(queue, "active_threads", return_value=set()):
+            got = queue.step(pol)
+        self.assertEqual((got["launched"], got["waiting"]), (None, want))
+        mfile.unlink()
+        with patch.object(queue, "active_threads", return_value=set()):
+            got = queue.step(pol)
+        self.assertEqual((got["launched"], got["waiting"]), (None, want))
+
     def test_inaccessible_first_sibling_root_still_settles_locally_without_launching(self):
         first = self.root / "00-inaccessible"
         mine = self.root / "99-mine"

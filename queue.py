@@ -233,7 +233,7 @@ def read_toml(path):
             return tomllib.load(f)
     except OSError as e:
         raise Refused(f"cannot read {path}: {e.strerror}") from None
-    except tomllib.TOMLDecodeError as e:
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
         raise Refused(f"{path} is not TOML: {e}") from None
 
 
@@ -278,14 +278,15 @@ def pick(here, want=None):
 
 
 def load(want=None):
-    machine, known = validate_machine(read_toml(machine_file())), repos()
+    mpath = machine_file()
+    machine, known = validate_machine(read_toml(mpath)), repos()
     by = {x.lower(): x for x in known}
     if lost := [x for x in machine["repos"] if x.lower() not in by]:
         raise Refused(f"this machine lists {', '.join(lost)}, which has no repos/<owner>/<name>/policy.toml in {CONFIG}")
     name = by[pick(list(machine["repos"]), want).lower()]
     place = next(v for k, v in machine["repos"].items() if k.lower() == name.lower())
     project = validate_repo(name, read_toml(os.path.join(CONFIG, "repos", name, "policy.toml")))
-    every, mine = set(), os.path.basename(machine_file())
+    every, mine = set(), os.path.basename(mpath)
     for f in sorted(os.listdir(os.path.join(CONFIG, "machines"))):
         other = read_toml(os.path.join(CONFIG, "machines", f)).get("repos") if f.endswith(".toml") else None
         for k, v in (other.items() if isinstance(other, dict) else []):
@@ -303,10 +304,12 @@ def load(want=None):
     if os.environ.get("ONIGIRI_ROOT") and machine["run"].get("global_cap"):
         raise Refused("ONIGIRI_ROOT cannot be used with run.global_cap, since sibling passes would not share its state root")
     root = (os.environ.get("ONIGIRI_ROOT") or place["root"]).rstrip("/")
+    pinned = {k: {"clone": v["clone"], "root": v["root"]} for k, v in machine["repos"].items()}
     return {"schema": 1, **{k: machine[k] for k in MACHINE}, **{k: project[k] for k in REPO if k in project},
             "merge": {"repo": name, **project["merge"]}, "repos": known,
             "host": {"clone": place["clone"], "root": root, "repos": [by[x.lower()] for x in machine["repos"]],
-                     "labels": place["labels"], "unlabelled": place["unlabelled"], "all_labels": sorted(every)}}
+                     "labels": place["labels"], "unlabelled": place["unlabelled"], "all_labels": sorted(every)},
+            "_machine": {"file": mpath, "repos": pinned}}
 
 
 def keys(where, d, want, optional=()):
@@ -322,7 +325,7 @@ def keys(where, d, want, optional=()):
 def get(data, key):
     v = data
     for part in key.split("."):
-        if not isinstance(v, dict) or part not in v:
+        if part.startswith("_") or not isinstance(v, dict) or part not in v:
             raise Refused(f"no key {key}")
         v = v[part]
     return v
@@ -429,7 +432,7 @@ def config_command(argv):
     if argv == ["warm"]:
         return print("".join(f"zstack: {x}\n" for x in warm(load())), end="") or 0
     if argv == ["dump"]:
-        return print(json.dumps(load())) or 0
+        return print(json.dumps({k: v for k, v in load().items() if not k.startswith("_")})) or 0
     if len(argv) == 2 and argv[0] == "seat":
         return print(*model_for(argv[1])) or 0
     if argv == ["seats"]:
@@ -796,8 +799,13 @@ def t3_db():
     return os.path.join(home, "userdata", "statev2.sqlite")
 
 
-def machine_places():
+def machine_places(pol=None):
+    pinned = (pol or {}).get("_machine")
     try:
+        if isinstance(pinned, dict) and isinstance(pinned.get("file"), str) and isinstance(pinned.get("repos"), dict):
+            live = validate_machine(read_toml(pinned["file"]))["repos"]
+            seen = {k: {"clone": v["clone"], "root": v["root"]} for k, v in live.items()}
+            return seen if seen == pinned["repos"] else None
         places = validate_machine(read_toml(machine_file())).get("repos")
         return places if isinstance(places, dict) else None
     except Refused:
@@ -843,7 +851,7 @@ def active_threads(pol):
 
 
 def global_lock_path(pol):
-    places = machine_places()
+    places = machine_places(pol)
     if places is None:
         return None
     roots = {os.path.realpath(root(pol))}
@@ -854,7 +862,7 @@ def global_lock_path(pol):
 
 
 def all_tracked(pol, q):
-    places = machine_places()
+    places = machine_places(pol)
     if places is None:
         return None
     tracked = {it["thread"] for it in q["running"].values() if it.get("thread")}
