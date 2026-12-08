@@ -1341,19 +1341,20 @@ def step(pol):
     except Refused as e:
         return dict(out, waiting=f"{e}; a later pass takes the thread if one did start, and launches {up['id']} again if none shows")
 
-    recorded = False
+    saved = False
 
     def record(q):
-        nonlocal recorded
         q["tasks"].pop(up["id"], None)
-        if up["id"] in q["running"]:
+        found = up["id"] in q["running"]
+        if found:
             q["running"][up["id"]].update(thread=thread, worktree=worktree)
-            recorded = True
-        return dict(out, launched={"id": up["id"], "thread": thread, "worktree": worktree}), True
+        return (found, dict(out, launched={"id": up["id"], "thread": thread, "worktree": worktree})), True
     try:
-        return locked(pol, record)
+        found, res = locked(pol, record)
+        saved = found
+        return res
     finally:
-        if recorded:
+        if saved:
             clear_global_pending(lock_path, tok)
         else:
             mark_global_pending_thread(lock_path, tok, thread)

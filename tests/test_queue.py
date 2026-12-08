@@ -636,6 +636,30 @@ class Launch(Case):
         live_ids.clear()
         with patch.object(queue, "t3", lambda p, *a, **kw: list(t3_rows) if a and a[0] == "list" else {}):
             self.assertEqual(queue.all_tracked(pol_c, q_empty), (set(), 0))
+        queue.write_global_pending(state_path, {})
+        (self.root / "r-cap2" / "queue.json").write_text(json.dumps({"running": {}, "waiting": {}, "tasks": {}, "verdicts": {}, "done": []}))
+        t3_rows[:] = []
+        tmp_dir = self.root / "r-cap2" / "queue.json.tmp"
+
+        def fail_write_launch(p, up):
+            tmp_dir.mkdir()
+            live_ids.add("t-failwrite")
+            t3_rows.append({"threadId": "t-failwrite", "title": up["id"], "status": "running", "createdAt": queue.now(ms=True)})
+            return "t-failwrite", str(self.root / "wt-fw")
+        with patch.object(queue, "active_threads", lambda p: set(live_ids)), \
+                patch.object(queue, "t3", lambda p, *a, **kw: list(t3_rows) if a and a[0] == "list" else {}), \
+                patch.object(queue, "launch", fail_write_launch):
+            with self.assertRaises(IsADirectoryError):
+                queue.step(pol_c)
+        tmp_dir.rmdir()
+        (self.root / "r-cap2" / "queue.json").write_text(json.dumps({"running": {}, "waiting": {}, "tasks": {}, "verdicts": {}, "done": []}))
+        saved_fw = queue.read_global_pending(state_path)
+        self.assertEqual([v.get("thread") for v in saved_fw.values()], ["t-failwrite"])
+        with patch.object(queue, "active_threads", lambda p: set(live_ids)), \
+                patch.object(queue, "t3", lambda p, *a, **kw: list(t3_rows) if a and a[0] == "list" else {}):
+            got_next = queue.step(pol_c)
+        self.assertIsNone(got_next["launched"])
+        self.assertEqual(got_next["waiting"], "cannot record machine reservation state, so no thread is launched")
 
     def test_prestart_failure_clears_reservation_and_orphaned_start_reconciles(self):
         base = (PKG / "config" / "machines" / "default.toml").read_text()
