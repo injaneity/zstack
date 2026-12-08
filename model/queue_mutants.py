@@ -78,6 +78,23 @@ M = [
         OUTSIDE,
     ),
     (
+        "root-reset-hides-pending",
+        "a sibling pass misses an in-flight pending reservation after a root move or queue reset",
+        [("  /\\ TotalBusy(m) < Cap\n  /\\ outside'", "  /\\ (LiveBusy(m) + outside[m]) < Cap\n  /\\ outside'")],
+        "CapHolds",
+        OUTSIDE,
+    ),
+    (
+        "prestart-refusal-leaves-pending",
+        "a known pre-start refusal clears the local running slot without clearing the pending reservation",
+        [('PreStartFail(m, i) == q[m][i] = "running" /\\ i \\in pending /\\ Set(m, i, "none") /\\ pending\' = pending \\ {i}\n'
+          '  /\\ UNCHANGED <<held, work, startedHeld, needless, jumped, crowded, endedUnverified, thread,',
+          'PreStartFail(m, i) == q[m][i] = "running" /\\ i \\in pending /\\ Set(m, i, "none")\n'
+          '  /\\ UNCHANGED <<held, work, startedHeld, needless, jumped, crowded, endedUnverified, thread, pending,')],
+        "OneThreadPerItem",
+        OUTSIDE,
+    ),
+    (
         "relaunch-ignoring-outside-threads",
         "the pass relaunches an ended wait while active threads outside the queue already fill run.threads",
         [("/\\ TotalBusy(m) < Cap /\\ m \\notin full /\\ m \\notin stalePol\n  /\\ Needed(i)",

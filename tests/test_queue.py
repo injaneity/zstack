@@ -592,13 +592,13 @@ class Launch(Case):
         def launch_a_while_b_runs(p, up):
             link.unlink()
             os.symlink(str(m2), link)
-            (self.root / "ra-old" / "queue.json").write_text('{"running":{},"waiting":{},"tasks":{},"verdicts":{},"done":[]}\n')
+            (self.root / "ra-old" / "queue.json").write_text('{"running":{}}\n')
             pol_b["_machine"] = {"file": str(link), "data": queue.validate_machine(queue.read_toml(str(link)))}
             b_res["got"] = queue.step(pol_b)
             return "t-a1", str(self.root / "wt-a1")
         with patch.object(queue, "active_threads", return_value=set()), patch.object(queue, "launch", launch_a_while_b_runs):
-            got_a = queue.step(pol_a)
-        self.assertEqual(got_a["launched"]["id"], "a1")
+            with self.assertRaisesRegex(queue.Refused, "older zstack"):
+                queue.step(pol_a)
         self.assertIsNone(b_res["got"]["launched"])
         self.assertEqual(b_res["got"]["waiting"], "the machine is at its thread cap: 1 active, cap 1")
         state_path = queue.global_state_path(queue.global_lock_path(pol_b))
@@ -625,6 +625,15 @@ class Launch(Case):
         self.assertEqual(json.loads((self.root / "ra-pre" / "queue.json").read_text())["running"], {})
         state_path = queue.global_state_path(queue.global_lock_path(pol_a))
         self.assertEqual(queue.read_global_pending(state_path), {})
+
+        def reset_then_prestart_fail(p, up):
+            (self.root / "ra-pre" / "queue.json").write_text('{"running":{}}\n')
+            raise queue.PreStartRefused("git fetch origin failed")
+        with patch.object(queue, "active_threads", return_value=set()), \
+                patch.object(queue, "launch", reset_then_prestart_fail):
+            with self.assertRaisesRegex(queue.Refused, "older zstack"):
+                queue.step(pol_a)
+        self.assertEqual(queue.read_global_pending(state_path), {})
         link.unlink()
         os.symlink(str(m2), link)
         pol_b = json.loads(json.dumps(self.pol))
@@ -650,6 +659,18 @@ class Launch(Case):
             with patch.object(queue, "t3", return_value=[{"threadId": "t-live", "title": "a-lost",
                                                           "createdAt": "2020-01-01T00:00:01.000Z", "status": "running"}]):
                 self.assertEqual(queue.all_tracked(pol_b, q_empty), ({"t-live"}, 0))
+        (self.root / "ra-pre" / "queue.json").write_text(json.dumps({"running": {"a-done": {"thread": "t-done"}}}))
+        queue.write_global_pending(state_path, {
+            "done-tok": {"root": os.path.realpath(ra_old), "id": "a-done", "pid": 999999,
+                         "at": "2020-01-01T00:00:00.000Z", "clone": os.path.expanduser(pol_a["host"]["clone"])},
+        })
+        with patch.object(queue, "pid_alive", return_value=False):
+            with patch.object(queue, "t3", return_value="t3 down"):
+                self.assertIsNone(queue.all_tracked(pol_b, q_empty))
+            with patch.object(queue, "t3", return_value=[{"threadId": "t-done", "status": "completed"}]):
+                self.assertEqual(queue.all_tracked(pol_b, q_empty), (set(), 0))
+            with patch.object(queue, "t3", return_value=[{"threadId": "t-done", "status": "running"}]):
+                self.assertEqual(queue.all_tracked(pol_b, q_empty), ({"t-done"}, 0))
         queue.write_global_pending(state_path, {
             "fresh-tok": {"root": os.path.realpath(ra_old), "id": "a-fresh", "pid": 999999,
                           "at": queue.now(ms=True), "clone": os.path.expanduser(pol_a["host"]["clone"])},

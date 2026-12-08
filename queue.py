@@ -945,9 +945,10 @@ def pending_entry_status(pol, rec, roots, configured_roots, t3_cache):
         roots[r] = running
     running = roots[r]
     it = running.get(ident) if isinstance(running, dict) else None
-    if it is not None and it.get("thread"):
-        return "tracked", it["thread"]
-    if pid_alive(pid):
+    tid = it.get("thread") if it is not None else None
+    if tid and r in configured_roots:
+        return "tracked", tid
+    if not tid and pid_alive(pid):
         return "pending", None
     if r in configured_roots:
         return ("pending", None) if it is not None else ("reclaim", None)
@@ -957,6 +958,10 @@ def pending_entry_status(pol, rec, roots, configured_roots, t3_cache):
     rows = t3_cache[clone]
     if rows is None:
         return "error", None
+    if tid:
+        active = next((row["threadId"] for row in rows if isinstance(row, dict) and row.get("threadId") == tid
+                       and row.get("status") in ACTIVE), None)
+        return ("tracked", active) if active else ("reclaim", None)
     mine = [row for row in rows if isinstance(row, dict) and row.get("title") == ident and (row.get("createdAt") or "") >= at]
     if mine:
         active = next((row["threadId"] for row in mine if row.get("status") in ACTIVE and row.get("threadId")), None)
@@ -1294,8 +1299,10 @@ def step(pol):
                 del q["running"][up["id"]]
                 return True, True
             return False, False
-        locked(pol, undo)
-        clear_global_pending(lock_path, tok)
+        try:
+            locked(pol, undo)
+        finally:
+            clear_global_pending(lock_path, tok)
         return dict(out, waiting=str(e))
     except Refused as e:
         return dict(out, waiting=f"{e}; a later pass takes the thread if one did start, and launches {up['id']} again if none shows")
@@ -1305,9 +1312,10 @@ def step(pol):
         if up["id"] in q["running"]:
             q["running"][up["id"]].update(thread=thread, worktree=worktree)
         return dict(out, launched={"id": up["id"], "thread": thread, "worktree": worktree}), True
-    res = locked(pol, record)
-    clear_global_pending(lock_path, tok)
-    return res
+    try:
+        return locked(pol, record)
+    finally:
+        clear_global_pending(lock_path, tok)
 
 
 def since(at):
