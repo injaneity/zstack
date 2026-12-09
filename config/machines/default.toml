@@ -23,13 +23,8 @@ verifier = { provider = "codex", model = "gpt-6.1-terra" }
 # starts and reads threads with: a name on PATH, or a path from / or ~/. `lost_min` is how many minutes an item whose
 # start went unanswered waits, with no thread for it listed, before `queue.py pass` launches it again (the invariant
 # one-launch). `disk_floor_gb` is the least free space, in gigabytes of 2^30 bytes as `df -h` counts them, that the
-# filesystems of the clone, the state root and the worktrees this machine holds may have: below it `queue.py pass`
-# launches nothing, and still settles and merges what it holds. Optional `[run]` headroom keys: `mem_floor_gb`
-# (minimum MemAvailable in GiB), `swap_ceiling_pct` (1..100, maximum swap usage percent), `load_ceiling` (maximum
-# 1-minute load average), `global_cap` (count active T3 threads across all projects and tracked slots across all repos
-# on this machine against `threads`), `other_reserve` (extra slots reserved while an active thread runs outside the
-# queue), `heavy_procs` / `heavy_reserve` (process names whose presence reserves slots from `threads`), and
-# `prune_delegates` (remove finished clean delegated-task worktrees during settle).
+# filesystems of the clone and of the worktrees this machine holds may have: below it `queue.py pass` launches nothing,
+# and still settles and merges what it holds.
 [run]
 idle_min = 150
 threads = 3
