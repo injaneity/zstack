@@ -9,132 +9,23 @@ NO_QUEUE = ('  Queues = {"i1"}\n', "  Queues = {}\n")
 ONE_MACHINE = ('  Retries = {}\n  Machines = {"mac", "linux"}\n', '  Retries = {"i1"}\n  Machines = {"mac"}\n')
 RESUMES = ('  Retries = {}\n  Machines = {"mac", "linux"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n  Fills = {}\n',
            '  Retries = {"i1"}\n  Machines = {"mac"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {"i1", "i2", "i3"}\n  Fills = {"mac"}\n')
-OUTSIDE = (
-    '  Retries = {}\n  Machines = {"mac", "linux"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n  Fills = {}\n  Outside = {}\n'
-    '  Stale = {}\n  Idles = {}\n  Hooked = {"i3"}\n  Items = {"i1", "i2", "i3"}\n  Cap = 1\n  Accepts <- MCAccepts\n  Review = {"i2"}\n'
-    '  Pre = {}\n  Prio <- MCPrio\n  Paged = {"i1"}\n  Queues = {"i1"}\n',
-    '  Retries = {}\n  Machines = {"mac"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {"i1"}\n  Fills = {}\n  Outside = {"mac"}\n'
-    '  Stale = {}\n  Idles = {}\n  Hooked = {"i3"}\n  Items = {"i1", "i2", "i3"}\n  Cap = 1\n  Accepts <- MCAccepts\n  Review = {"i2"}\n'
-    '  Pre = {}\n  Prio <- MCPrio\n  Paged = {"i1"}\n  Queues = {}\n',
-)
-OUTSIDE_CAP2 = (
-    '  Retries = {}\n  Machines = {"mac", "linux"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n  Fills = {}\n  Outside = {}\n'
-    '  Stale = {}\n  Idles = {}\n  Hooked = {"i3"}\n  Items = {"i1", "i2", "i3"}\n  Cap = 1\n  Accepts <- MCAccepts\n  Review = {"i2"}\n'
-    '  Pre = {}\n  Prio <- MCPrio\n  Paged = {"i1"}\n  Queues = {"i1"}\n',
-    '  Retries = {}\n  Machines = {"mac"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n  Fills = {}\n  Outside = {"mac"}\n'
-    '  Stale = {}\n  Idles = {}\n  Hooked = {"i3"}\n  Items = {"i1", "i2", "i3"}\n  Cap = 2\n  Accepts <- MCAccepts\n  Review = {"i2"}\n'
-    '  Pre = {}\n  Prio <- MCPrio\n  Paged = {"i1"}\n  Queues = {}\n',
-)
-STALE = (
-    '  Retries = {}\n  Machines = {"mac", "linux"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n  Fills = {}\n  Outside = {}\n'
-    '  Stale = {}\n  Idles = {}\n  Hooked = {"i3"}\n  Items = {"i1", "i2", "i3"}\n  Cap = 1\n  Accepts <- MCAccepts\n  Review = {"i2"}\n'
-    '  Pre = {}\n  Prio <- MCPrio\n  Paged = {"i1"}\n  Queues = {"i1"}\n',
-    '  Retries = {}\n  Machines = {"mac"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {"i1"}\n  Fills = {}\n  Outside = {}\n'
-    '  Stale = {"mac"}\n  Idles = {}\n  Hooked = {"i3"}\n  Items = {"i1", "i2", "i3"}\n  Cap = 1\n  Accepts <- MCAccepts\n  Review = {"i2"}\n'
-    '  Pre = {}\n  Prio <- MCPrio\n  Paged = {"i1"}\n  Queues = {}\n',
-)
-IDLES = (
-    '  Machines = {"mac", "linux"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n'
-    '  Fills = {}\n  Outside = {}\n  Stale = {}\n  Idles = {}\n',
-    '  Machines = {"mac"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n'
-    '  Fills = {}\n  Outside = {}\n  Stale = {}\n  Idles = {"i1"}\n',
-)
+IDLES = ('  Machines = {"mac", "linux"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n  Fills = {}\n  Idles = {}\n',
+         '  Machines = {"mac"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n  Fills = {}\n  Idles = {"i1"}\n')
 HERE = os.path.dirname(os.path.abspath(__file__))
 M = [
     (
         "launch-below-the-disk-floor",
         "the pass launches a thread on a machine whose free disk is below run.disk_floor_gb",
-        [("  /\\ m \\notin full\n  /\\ m \\notin stalePol", "  /\\ m \\notin stalePol")],
+        [("  /\\ m \\notin full\n  /\\ ~(i", "  /\\ ~(i")],
         "NoLaunchBelowTheDiskFloor",
         RESUMES,
     ),
     (
         "relaunch-below-the-disk-floor",
         "the pass sends an ended wait back to its thread on a machine whose free disk is below run.disk_floor_gb",
-        [("/\\ TotalBusy(m) < Cap /\\ m \\notin full /\\ m \\notin stalePol\n  /\\ Needed(i)",
-          "/\\ TotalBusy(m) < Cap /\\ m \\notin stalePol\n  /\\ Needed(i)")],
+        [("/\\ Busy(m) < Cap /\\ m \\notin full\n  /\\ Needed(i)", "/\\ Busy(m) < Cap\n  /\\ Needed(i)")],
         "NoLaunchBelowTheDiskFloor",
         RESUMES,
-    ),
-    (
-        "launch-with-stale-policy",
-        "the pass launches a thread after the machine config changed since load",
-        [("  /\\ m \\notin stalePol\n  /\\ ~(i", "  /\\ ~(i")],
-        "NoLaunchWithStalePolicy",
-        STALE,
-    ),
-    (
-        "relaunch-with-stale-policy",
-        "the pass relaunches an ended wait after the machine config changed since load",
-        [("/\\ TotalBusy(m) < Cap /\\ m \\notin full /\\ m \\notin stalePol\n  /\\ Needed(i)",
-          "/\\ TotalBusy(m) < Cap /\\ m \\notin full\n  /\\ Needed(i)")],
-        "NoLaunchWithStalePolicy",
-        STALE,
-    ),
-    (
-        "launch-ignoring-outside-threads",
-        "the pass launches a thread while active threads outside the queue already fill run.threads",
-        [("  /\\ TotalBusy(m) < Cap\n  /\\ m \\notin full", "  /\\ Busy(m) < Cap\n  /\\ m \\notin full")],
-        "CapHolds",
-        OUTSIDE,
-    ),
-    (
-        "sibling-reservation-race",
-        "a sibling pass reserves a slot from a stale capacity check without holding the machine lock",
-        [("  /\\ TotalBusy(m) < Cap\n  /\\ outside'", "  /\\ outside'")],
-        "CapHolds",
-        OUTSIDE,
-    ),
-    (
-        "root-reset-hides-pending",
-        "a sibling pass misses an in-flight pending reservation after a root move or queue reset",
-        [("SibCheck(m) == m \\in Outside /\\ ~sibChecked[m] /\\ TotalBusy(m) < Cap",
-          "SibCheck(m) == m \\in Outside /\\ ~sibChecked[m] /\\ (Busy(m) + outside[m]) < Cap"),
-         ("  /\\ TotalBusy(m) < Cap\n  /\\ outside'", "  /\\ (Busy(m) + outside[m]) < Cap\n  /\\ outside'")],
-        "CapHolds",
-        OUTSIDE,
-    ),
-    (
-        "reset-allows-double-start",
-        "resetting the local queue row allows a second launch while the item's machine token is still pending",
-        [("  /\\ ~(i \\in Resumes /\\ i \\in pr)\n  /\\ ~(m \\in Outside /\\ i \\in pending)\n",
-          "  /\\ ~(i \\in Resumes /\\ i \\in pr)\n")],
-        "OneThreadPerItem",
-        OUTSIDE_CAP2,
-    ),
-    (
-        "save-fail-clears-reservation",
-        "a failed post-launch queue save clears the machine reservation before the row is written",
-        [('SaveFail(m, i) == m \\in Outside /\\ q[m][i] = "running" /\\ i \\in pending /\\ i \\notin thread'
-          ' /\\ Set(m, i, "none") /\\ thread\' = thread \\cup {i}\n'
-          '  /\\ UNCHANGED <<held, work, startedHeld, needless, jumped, crowded, endedUnverified, pending,',
-          'SaveFail(m, i) == m \\in Outside /\\ q[m][i] = "running" /\\ i \\in pending /\\ i \\notin thread'
-          ' /\\ Set(m, i, "none") /\\ thread\' = thread \\cup {i} /\\ pending\' = pending \\ {i}\n'
-          '  /\\ UNCHANGED <<held, work, startedHeld, needless, jumped, crowded, endedUnverified,')],
-        "OneThreadPerItem",
-        OUTSIDE_CAP2,
-    ),
-    (
-        "relaunch-ignoring-outside-threads",
-        "the pass relaunches an ended wait while active threads outside the queue already fill run.threads",
-        [("/\\ TotalBusy(m) < Cap /\\ m \\notin full /\\ m \\notin stalePol\n  /\\ Needed(i)",
-          "/\\ Busy(m) < Cap /\\ m \\notin full /\\ m \\notin stalePol\n  /\\ Needed(i)")],
-        "CapHolds",
-        OUTSIDE,
-    ),
-    (
-        "outside-threads-stop-the-pass-merge",
-        "a pass on a machine with active threads outside the queue merges no approved waiting PR",
-        [("PassMerge(m, i) == PassReady(m, i) /\\ Merge", "PassMerge(m, i) == PassReady(m, i) /\\ outside[m] = 0 /\\ Merge")],
-        LIVE,
-        OUTSIDE,
-    ),
-    (
-        "outside-threads-stop-the-settle",
-        "a pass on a machine with active threads outside the queue never clears a waiting item whose PR merged",
-        [('Settle(m, i) == q[m][i] = "waiting"', 'Settle(m, i) == outside[m] = 0 /\\ q[m][i] = "waiting"')],
-        LIVE,
-        OUTSIDE,
     ),
     (
         "a-full-disk-stops-the-pass-merge",
@@ -272,8 +163,7 @@ M = [
         [('/\\ i \\notin thread /\\ i \\notin pending /\\ Set', '/\\ i \\notin thread /\\ Set')],
         "OneThreadPerItem",
     ),
-    ("launch-past-the-cap", "a thread is launched with the machine at its cap",
-     [("  /\\ TotalBusy(m) < Cap\n  /\\ m \\notin full", "  /\\ m \\notin full")], "CapHolds"),
+    ("launch-past-the-cap", "a thread is launched with the machine at its cap", [("  /\\ Busy(m) < Cap\n", "")], "CapHolds"),
     (
         "start-a-held-item",
         "an item is launched while it is held",
@@ -351,8 +241,8 @@ M = [
         [('Resume(m, i) == Stuck(m, i) /\\ Set(m, i, "none") /\\ needless\' = (needless \\/ ~Needed(i))\n'
           '  /\\ UNCHANGED <<held, work, ',
           'Resume(m, i) == Stuck(m, i) /\\ Set(m, i, "none") /\\ needless\' = (needless \\/ ~Needed(i)) /\\ dropped\' = dropped \\ {i}\n'
-          '  /\\ UNCHANGED <<held, pre, unread, up, full, outside, sibChecked, stalePol, pr, status, stale, merged, inq, gone, lost, requeued, '
-          'retried, broken, red, badMerge, okAtMerge, ')],
+          '  /\\ UNCHANGED <<held, pre, unread, up, full, pr, status, stale, merged, inq, gone, lost, requeued, retried, broken, red, '
+          'badMerge, okAtMerge, ')],
         "ASecondDropIsNotQueued",
         RESUMES,
     ),
