@@ -1252,21 +1252,22 @@ def needs(pol, it, v, live):
     return out
 
 
-def ended(pol, it):
+def terminal_status(pol, it):
     if not it["thread"]:
-        return True
+        return "completed"
     seen = t3(pol, "show", it["thread"], "--messages", "0")
     if isinstance(seen, dict):
-        return seen["thread"]["status"] in DEAD
+        status = seen["thread"]["status"]
+        return status if status in DEAD else None
     rows = t3(pol, "list", "--project", os.path.expanduser(pol["host"]["clone"]))
-    return isinstance(rows, list) and it["thread"] not in [r["threadId"] for r in rows]
+    return "gone" if isinstance(rows, list) and it["thread"] not in [r["threadId"] for r in rows] else None
 
 
 def shared(pol, q, it):
     def on(x):
         return it["pr"] in (x.get("pr"), x.get("n"))
     return any(on(x) for p in ("running", "tasks") for x in q[p].values()) or \
-        any(on(x) and (x.get("resumed") or not ended(pol, x)) for x in q["waiting"].values())
+        any(on(x) and (x.get("resumed") or not terminal_status(pol, x)) for x in q["waiting"].values())
 
 
 def resume(pol, q, key, it, live, need):
@@ -1288,11 +1289,16 @@ def resume(pol, q, key, it, live, need):
     return "tasks", f"its thread has ended, and PR {pr} waits on that thread's work ({', '.join(x[0] for x in need)}), so it goes back to tasks"
 
 
+def turns(q):
+    yield from q["running"].items()
+    yield from ((k, it) for k, it in q["waiting"].items() if it.get("idle"))
+
+
 def complete(pol, ident):
     thread = os.environ.get(THREAD_VAR)
 
     def go(q):
-        it = q["running"].get(ident)
+        it = next((it for key, it in turns(q) if key == ident), None)
         if not it:
             raise Refused(f"{ident} is not running, so there is no turn of it to mark complete")
         if not thread or it["thread"] != thread:
@@ -1307,12 +1313,13 @@ def outcome(pol, q, key, merge=False, died=False):
     it = q["running"].pop(key, None) or q["waiting"].pop(key)
     tracked = it["pr"]
     died = died or it.pop("died", False)
+    if it.get("idle") and (status := terminal_status(pol, it)):
+        it.pop("idle")
+        died = died or status != "completed"
     back = died or not it.get("complete")
     ended_as = "its thread died" if died else "its thread ended, not marked complete,"
-    if it.get("idle") and ended(pol, it):
-        it.pop("idle")
-    idle = (f"its thread showed nothing new for run.idle_min ({it['idle']} minutes) and has not ended, so its slot is freed, and it "
-            "runs again once that thread ends" if it.get("idle") else None)
+    idle = (f"its thread showed nothing new for run.idle_min ({it['idle']} minutes) and has not ended, so its slot is free and the queue "
+            "waits for that thread to end" if it.get("idle") else None)
 
     def wait(why):
         q["waiting"][key] = {**it, "died": True} if died else it
@@ -1350,7 +1357,7 @@ def outcome(pol, q, key, merge=False, died=False):
         if said:
             v = q["verdicts"].get(str(it["pr"]))
             need = needs(pol, it, v, live) if standing(it)[1] and standing(it) != was else []
-            if need and ended(pol, it) and not shared(pol, q, it):
+            if need and terminal_status(pol, it) and not shared(pol, q, it):
                 return resume(pol, q, key, it, live, need)
             if not idle:
                 tidy(pol, it, False)
@@ -1362,7 +1369,7 @@ def outcome(pol, q, key, merge=False, died=False):
                 live, why = pr_view(pol, it["pr"]), "the pass merged it, and GitHub still shows it open"
         if live and live["state"] == "OPEN":
             need = needs(pol, it, v, live) if merge and not it.get("queued") else []
-            if need and ended(pol, it) and not shared(pol, q, it):
+            if need and terminal_status(pol, it) and not shared(pol, q, it):
                 return resume(pol, q, key, it, live, need)
             if not idle:
                 tidy(pol, it, False)
@@ -1420,16 +1427,20 @@ def release(pol, ident=None, hook=False, died=False):
     thread = os.environ.get(THREAD_VAR)
 
     def go(q):
-        key = ident or next((k for k, v in q["running"].items() if thread and v["thread"] == thread), None)
+        key = ident or next((k for k, v in turns(q) if thread and v["thread"] == thread), None)
         was = "running" if key in q["running"] else "waiting" if key in q["waiting"] else None
         if not was:
             if ident:
                 raise Refused(f"{ident} is not running or waiting on its PR")
             return {"released": None}, False
-        held_back = unverified(pol, q, dict(q["running"][key])) if hook and was == "running" else None
+        it = q[was][key]
+        held_back = unverified(pol, q, dict(it)) if hook and (was == "running" or it.get("idle")) else None
         if held_back:
             return Unfinished(held_back), False
-        it = q[was][key]
+        if not ident and was == "waiting":
+            if died:
+                it["died"] = True
+            return {"released": None}, died
         state, why = outcome(pol, q, key, died=died)
         quiet = state == "waiting" and (q["waiting"][key].get("refused") or {}).get("woke")
         kind = "done" if state == "done" else "blocked"

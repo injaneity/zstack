@@ -109,8 +109,14 @@ Die(m, i) == q[m][i] = "running" /\ i \in thread /\ UNCHANGED endedUnverified
 Idle(m, i) == q[m][i] = "running" /\ i \in Idles /\ i \in thread /\ Set(m, i, "waiting") /\ idle' = idle \cup {i}
   /\ cleanedLive' = (cleanedLive \/ i \in pr /\ i \notin idle')
   /\ UNCHANGED <<held, work, startedHeld, needless, jumped, crowded, endedUnverified, thread, pending, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull>>
-IdleEnds(i) == i \in idle /\ i \in thread /\ thread' = thread \ {i}
-  /\ UNCHANGED <<q, held, work, startedHeld, needless, jumped, crowded, endedUnverified, pending, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, idle, cleanedLive>>
+CanComplete(m, i) == q[m][i] = "running" \/ (q[m][i] = "waiting" /\ i \in idle)
+IdleEnds(m, i) == q[m][i] = "waiting" /\ i \in idle /\ i \in thread /\ thread' = thread \ {i}
+  /\ \E hook \in BOOLEAN :
+       /\ hook => (up \/ i \in NoTree) /\ ~Unverified(i)
+       /\ endedUnverified' = (endedUnverified \/ (hook /\ Unverified(i)))
+  /\ \/ UNCHANGED <<q, idle>>
+     \/ CanComplete(m, i) /\ i \notin pr /\ Set(m, i, "done") /\ idle' = idle \ {i}
+  /\ UNCHANGED <<held, work, startedHeld, needless, jumped, crowded, pending, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, cleanedLive>>
 IdleOver(m, i) == q[m][i] = "waiting" /\ i \in idle /\ i \notin thread
 Rerun(m, i) == IdleOver(m, i) /\ idle' = idle \ {i} /\ (IF i \in pr THEN UNCHANGED q ELSE Set(m, i, "none"))
   /\ UNCHANGED <<held, work, startedHeld, needless, jumped, crowded, endedUnverified, thread, pending, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, cleanedLive>>
@@ -146,10 +152,10 @@ Mend(i) == i \in unread /\ unread' = unread \ {i} /\ UNCHANGED <<q, held, pre, u
 
 Next ==
   \/ \E m \in Machines, i \in Items :
-       Launch(m, i) \/ Relaunch(m, i) \/ Push(m, i) \/ ThreadMerge(m, i) \/ PassMerge(m, i) \/ Dequeue(m, i) \/ Observe(m, i) \/ TurnEnd(m, i) \/ Freed(m, i) \/ Die(m, i) \/ Idle(m, i) \/ Rerun(m, i) \/ Abort(m, i) \/ Settle(m, i)
+       Launch(m, i) \/ Relaunch(m, i) \/ Push(m, i) \/ ThreadMerge(m, i) \/ PassMerge(m, i) \/ Dequeue(m, i) \/ Observe(m, i) \/ TurnEnd(m, i) \/ Freed(m, i) \/ Die(m, i) \/ Idle(m, i) \/ IdleEnds(m, i) \/ Rerun(m, i) \/ Abort(m, i) \/ Settle(m, i)
        \/ Resume(m, i) \/ Unresume(m, i) \/ Unblock(m, i)
        \/ Verdict(m, i, "auto") \/ Verdict(m, i, "review") \/ Verdict(m, i, "none")
-  \/ \E i \in Items : HumanMerge(i) \/ Hold(i) \/ Unhold(i) \/ Approve(i) \/ Garble(i) \/ Mend(i) \/ Break(i) \/ Redden(i) \/ Started(i) \/ Lost(i) \/ IdleEnds(i)
+  \/ \E i \in Items : HumanMerge(i) \/ Hold(i) \/ Unhold(i) \/ Approve(i) \/ Garble(i) \/ Mend(i) \/ Break(i) \/ Redden(i) \/ Started(i) \/ Lost(i)
      \/ Land(i) \/ Drop(i)
   \/ \E m \in Machines : Fill(m) \/ Prune(m)
   \/ Flip
@@ -170,6 +176,7 @@ HeldNeverStarted == ~startedHeld
 AResumedThreadIsNeeded == ~needless
 PriorityOrder == ~jumped
 OnlyAVerifiedAllowedHeadMerges == ~badMerge
+AnIdleThreadCanComplete == \A m \in Machines, i \in Items : (q[m][i] = "waiting" /\ i \in idle /\ i \in thread) => CanComplete(m, i)
 ATurnEndsVerified == ~endedUnverified
 AVerdictAlwaysLands == \A m \in Machines, i \in Items : q[m][i] = "waiting" => Takes(m, i)
 NothingUnfinishedIsCleared == \A m \in Machines, i \in Items : q[m][i] = "done" => Finished(i)

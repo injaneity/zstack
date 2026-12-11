@@ -182,13 +182,13 @@ M = [
     (
         "end-a-turn-unverified",
         "a thread's turn ends while its open PR's head has no verdict",
-        [('(up \\/ i \\in NoTree) /\\ ~Unverified(i)', '(up \\/ i \\in NoTree)')],
+        [('/\\ (up \\/ i \\in NoTree) /\\ ~Unverified(i)', '/\\ (up \\/ i \\in NoTree)')],
         "ATurnEndsVerified",
     ),
     (
         "end-a-turn-when-the-forge-is-down",
         "a turn ends because the PR could not be read, though its head has no verdict",
-        [('(up \\/ i \\in NoTree) /\\ ~Unverified(i)', '~(up /\\ Unverified(i))')],
+        [('/\\ (up \\/ i \\in NoTree) /\\ ~Unverified(i)', '/\\ ~(up /\\ Unverified(i))')],
         "ATurnEndsVerified",
     ),
     (
@@ -300,6 +300,20 @@ M = [
         "an item freed as idle runs again while its old thread still lives",
         [("IdleOver(m, i) == q[m][i] = \"waiting\" /\\ i \\in idle /\\ i \\notin thread", "IdleOver(m, i) == q[m][i] = \"waiting\" /\\ i \\in idle")],
         "OneThreadPerItem",
+        IDLES,
+    ),
+    (
+        "refuse-idle-completion",
+        "the original thread cannot mark its work complete after the pass frees its slot",
+        [('CanComplete(m, i) == q[m][i] = "running" \\/ (q[m][i] = "waiting" /\\ i \\in idle)', 'CanComplete(m, i) == q[m][i] = "running"')],
+        "AnIdleThreadCanComplete",
+        IDLES,
+    ),
+    (
+        "skip-idle-verdict",
+        "the turn-end hook overlooks an idle thread whose open PR has no verdict",
+        [("hook => (up \\/ i \\in NoTree) /\\ ~Unverified(i)", "hook => (up \\/ i \\in NoTree)")],
+        "ATurnEndsVerified",
         IDLES,
     ),
     (

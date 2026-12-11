@@ -1297,8 +1297,8 @@ class Release(Case):
         self.status = {"t-a": "waiting", "t-p": "running"}
         self.updated["t-a"], self.shown = ago(idle + 1), {"t-p": {**work, "pendingRequestCount": 1}}
         got = pass_(40)
-        freed = (f"its thread showed nothing new for run.idle_min ({idle} minutes) and has not ended, so its slot is freed, and it runs again "
-                 "once that thread ends")
+        freed = (f"its thread showed nothing new for run.idle_min ({idle} minutes) and has not ended, so its slot is free and the queue "
+                 "waits for that thread to end")
         said = {"a": freed, "p": f"PR 40 waits for the owner: the verifier has not passed head {H1}; {freed}"}
         self.assertEqual(sorted((x["released"], x["state"], x["why"]) for x in got["released"]), [(k, "waiting", v) for k, v in said.items()])
         got_q = self.file()
@@ -1334,6 +1334,20 @@ class Release(Case):
             self.assertEqual(got["cleared"], [{"id": "a", "why": "nothing to merge"}])
             self.assertNotIn("a", self.file()["tasks"])
 
+    def test_a_failed_idle_turn_retries_even_if_marked_complete(self):
+        for key in ("hook", "pass"):
+            self.run_(key)
+            self.complete(key)
+            self.updated[f"t-{key}"] = "2000-01-01T00:00:00.000Z"
+        with self.trees():
+            queue.run_pass(self.pol)
+            with patch.dict(os.environ, {queue.THREAD_VAR: "t-hook"}):
+                queue.release(self.pol, died=True)
+            self.assertFalse(queue.run_pass(self.pol)["launched"])
+            self.status = {"t-hook": "completed", "t-pass": "interrupted"}
+            got = queue.run_pass(self.pol)
+            self.assertEqual(sorted(x["id"] for x in got["launched"]), ["hook", "pass"])
+
     def test_after_idle_the_turn_end_hook_still_requires_a_current_verdict(self):
         self.run_("a")
         self.updated["t-a"] = "2000-01-01T00:00:00.000Z"
@@ -1364,8 +1378,8 @@ class Release(Case):
         self.shown = {"t-p": {"pendingRequestCount": 1}}
         self.assertEqual([(x["released"], x["state"]) for x in pass_()["released"]], [("p", "waiting")])
         self.forge.prs[40]["state"] = "MERGED"
-        freed = (f"its thread showed nothing new for run.idle_min ({idle} minutes) and has not ended, so its slot is freed, and it runs again "
-                 "once that thread ends")
+        freed = (f"its thread showed nothing new for run.idle_min ({idle} minutes) and has not ended, so its slot is free and the queue "
+                 "waits for that thread to end")
         got = pass_()
         self.assertEqual((got["kept"], got["cleared"], tidied), ([{"id": "p", "why": f"PR 40 merged; {freed}"}], [], []))
         self.status = {"t-p": "completed"}
