@@ -1315,6 +1315,40 @@ class Release(Case):
         self.assertEqual((got["kept"], [x["id"] for x in got["launched"]]), ([], ["a"]))
         self.assertEqual((sorted(got_q["running"]), sorted(got_q["tasks"])), (["a", "b"], ["p"]))
 
+    def test_after_idle_only_the_original_thread_can_finish_without_a_second_launch(self):
+        self.pol["run"]["threads"] = 1
+        self.run_("a")
+        self.add("b")
+        self.updated["t-a"] = "2000-01-01T00:00:00.000Z"
+        with self.trees():
+            queue.run_pass(self.pol)
+            self.assertEqual(list(self.file()["running"]), ["b"])
+            with patch.dict(os.environ, {queue.THREAD_VAR: "t-b"}), self.assertRaises(queue.Refused):
+                queue.complete(self.pol, "a")
+            with patch.dict(os.environ, {queue.THREAD_VAR: "t-a"}):
+                queue.complete(self.pol, "a")
+                queue.release(self.pol, hook=True)
+            self.assertIn("a", self.file()["waiting"])
+            self.status["t-a"] = "completed"
+            got = queue.run_pass(self.pol)
+            self.assertEqual(got["cleared"], [{"id": "a", "why": "nothing to merge"}])
+            self.assertNotIn("a", self.file()["tasks"])
+
+    def test_after_idle_the_turn_end_hook_still_requires_a_current_verdict(self):
+        self.run_("a")
+        self.updated["t-a"] = "2000-01-01T00:00:00.000Z"
+        with self.trees():
+            queue.run_pass(self.pol)
+            self.pr_open(40)
+            queue.verified(self.pol, "a", 40, H1, "review")
+            self.pr_open(40, H2)
+            with patch.dict(os.environ, {queue.THREAD_VAR: "t-a"}), self.assertRaisesRegex(queue.Unfinished, "PR 40 has no verdict"):
+                queue.release(self.pol, hook=True)
+            queue.verified(self.pol, "a", 40, H2, "review")
+            with patch.dict(os.environ, {queue.THREAD_VAR: "t-a"}):
+                queue.release(self.pol, hook=True)
+            self.assertIn("a", self.file()["waiting"])
+
     def test_an_idle_thread_whose_pr_merges_keeps_its_worktree_until_that_thread_ends(self):
         self.run_("p")
         idle = self.pol["run"]["idle_min"]
