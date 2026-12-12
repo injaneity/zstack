@@ -20,12 +20,14 @@ class ModelScope(unittest.TestCase):
             child.mkdir(parents=True)
             (parent / "memory.high").write_text("1000")
             (parent / "memory.current").write_text("600")
+            (parent / "memory.stat").write_text("inactive_file 300\nfile_dirty 90\nfile_writeback 10\n")
+            (child / "memory.stat").write_text("inactive_file 0\n")
             (child / "memory.max").write_text("2000")
             (child / "memory.current").write_text("100")
             args = scope(child, root)
-            self.assertIn("MemoryMax=200", args)
+            self.assertIn("MemoryMax=300", args)
             self.assertIn("--slice=app.slice", args)
-            (parent / "memory.current").write_text("1000")
+            (parent / "memory.current").write_text("1200")
             with self.assertRaises(SystemExit):
                 scope(child, root)
 
