@@ -688,7 +688,7 @@ def below_floor(pol, q):
     return None
 
 
-def first(pol, q):
+def first(pol, q, recheck=None):
     if len(q["running"]) >= pol["run"]["threads"]:
         return None, "the machine is at its thread cap", {}, None
     if low := below_floor(pol, q):
@@ -696,7 +696,18 @@ def first(pol, q):
     ready, skipped, errors, listed_ids = work(pol, q)
     if errors:
         return None, errors[0], skipped, None
-    return (ready[0], None, skipped, listed_ids) if ready else (None, "nothing is ready", skipped, listed_ids)
+    for item in ready:
+        if recheck and item.get("pr"):
+            key = item["id"]
+            unresume(q, key)
+            state, why = outcome(pol, q, key, recheck=True)
+            cleared, kept = recheck
+            (kept if state == "waiting" else cleared).append({"id": key, "why": why})
+            if state != "tasks":
+                continue
+            item = {"id": key, "readonly": False, **q["tasks"][key]}
+        return item, None, skipped, listed_ids
+    return None, "nothing is ready", skipped, listed_ids
 
 
 def add(pol, ident, said, priority, preapproved=False):
@@ -790,12 +801,11 @@ def step(pol, *, include_waiting=True, admit=None):
         was = json.dumps(q, sort_keys=True)
         if not include_waiting and admit is not None and not admit(len(q["running"])):
             return (None, dict(launched=None, waiting="admission paused", cleared=[], kept=[], skipped={})), False
-        resumed = unresume(q)
-        cleared, kept = settle(pol, q, None if include_waiting else resumed)
+        cleared, kept = settle(pol, q) if include_waiting else ([], [])
         running = len(q["running"])
         up, waiting, skipped, listed_ids = None, "admission paused", {}, None
         if not include_waiting or admit is None or admit(running):
-            up, waiting, skipped, listed_ids = first(pol, q)
+            up, waiting, skipped, listed_ids = first(pol, q, None if include_waiting else (cleared, kept))
             if up and admit is not None and not admit(running):
                 up, waiting = None, "admission paused"
         gone = [d for d in q["done"] if listed_ids is not None and d not in listed_ids]
@@ -1524,17 +1534,12 @@ def release(pol, ident=None, hook=False, died=False):
     return out
 
 
-def unresume(q):
-    resumed = []
-    for key, row in sorted(q["tasks"].items()):
-        if row.get("pr") and key not in q["running"]:
-            q["waiting"][key] = {**{k: row[k] for k in ("kind", "n", "pr", "preapproved", "title", "priority", "at")}, "readonly": False,
-                                 "thread": None, "worktree": None, "resumed": True,
-                                 **{k: row[k] for k in ("dropped", "seen", "queued", "requeued", "kept") if k in row},
-                                 **({"task": row} if row["kind"] == "task" else {})}
-            del q["tasks"][key]
-            resumed.append(key)
-    return resumed
+def unresume(q, key):
+    row = q["tasks"].pop(key)
+    q["waiting"][key] = {**{k: row[k] for k in ("kind", "n", "pr", "preapproved", "title", "priority", "at")}, "readonly": False,
+                         "thread": None, "worktree": None, "resumed": True,
+                         **{k: row[k] for k in ("dropped", "seen", "queued", "requeued", "kept") if k in row},
+                         **({"task": row} if row["kind"] == "task" else {})}
 
 
 def maintain(pol):
@@ -1556,10 +1561,13 @@ def maintain(pol):
     return result
 
 
-def settle(pol, q, resumed=None):
+def settle(pol, q):
+    for key in sorted(q["tasks"]):
+        if q["tasks"][key].get("pr") and key not in q["running"]:
+            unresume(q, key)
     cleared, kept = [], []
-    for key in sorted(q["waiting"]) if resumed is None else resumed:
-        state, why = outcome(pol, q, key, merge=resumed is None, recheck=resumed is not None)
+    for key in sorted(q["waiting"]):
+        state, why = outcome(pol, q, key, merge=True)
         (kept if state == "waiting" else cleared).append({"id": key, "why": why})
     return cleared, kept
 

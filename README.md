@@ -58,7 +58,7 @@ An invariant names a value by its key in braces (`{merge.repo}`) and `queue.py` 
 
 For queues with many waiting PRs, schedule these commands independently instead of scheduling the combined pass.
 
-- `queue.py pickup` reconciles running threads and fills available slots. It rechecks PRs that maintenance returned to tasks before reserving them. It skips the waiting list.
+- `queue.py pickup` reconciles running threads and fills available slots. It rechecks resumed PRs in priority order until it can reserve a task. Once slots fill, later candidates stay untouched. It skips the waiting list. If a resumed PR is already queued and now requires a hold or human review, pickup removes it from the merge queue immediately.
 - `queue.py maintain` checks waiting items, releasing the queue lock between items. It can merge verified heads or return work to tasks. It never launches a thread. Schedule one maintenance worker per repo even when pickup is paused.
 
 The combined `queue.py pass` scans the waiting list once before filling slots. Run `queue.py update` on its own schedule to keep plugin updates off the pickup path.

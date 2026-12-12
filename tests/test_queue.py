@@ -539,6 +539,21 @@ class Approve(Case):
         self.assertEqual(queue.run_pass(self.pol, pickup_only=True)["launched"], [])
         self.assertIn("a", self.file()["waiting"])
 
+    def test_pickup_rechecks_only_until_the_slot_is_filled(self):
+        self.pol["run"]["threads"] = 1
+        for n, key in enumerate("abc", 40):
+            self.waiting(key, pr=n, said="fail")
+        self.status = {f"t-{key}": "completed" for key in "abc"}
+        queue.maintain(self.pol)
+        pending = self.file()["tasks"]["c"]
+        self.forge.prs[40]["labels"] = [M["hold_label"]]
+        with patch.object(queue, "outcome", wraps=queue.outcome) as check:
+            got = queue.run_pass(self.pol, pickup_only=True)
+        self.assertEqual([call.args[2] for call in check.call_args_list], ["a", "b"])
+        self.assertEqual([row["id"] for row in got["launched"]], ["b"])
+        self.assertIn("a", self.file()["waiting"])
+        self.assertEqual(self.file()["tasks"]["c"], pending)
+
     def test_pickup_leaves_resumed_prs_in_the_merge_queue_or_with_unreadable_queue_state(self):
         self.waiting("queued", pr=40, said="fail")
         self.waiting("unread", pr=41, said="fail")
