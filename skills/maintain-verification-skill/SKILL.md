@@ -38,6 +38,6 @@ Only edit the verification skill's own directory: its SKILL.md, `features/`, and
 
 5. **Triage.** A wrong or missing user-POV description is doc drift, so fix it. Working behavior the harness can't drive is a harness gap, so fix it. A harness fix follows the same helpers rule as generation: scripts executable, invocation documented in the skill body. App behavior that's actually broken is a product gap. Record it for the user and keep it out of this PR.
 
-6. **Ship or stop.** For `changed`, re-read every changed file, then open one PR of proven corrections through onigiri-mode's Pull requests playbook. For `clean` or `blocked`, open no PR, and report the outcome and the coverage honestly.
+6. **Ship or stop.** For `changed`, re-read every changed file, then open one PR of proven corrections through wooper-mode's Pull requests playbook. For `clean` or `blocked`, open no PR, and report the outcome and the coverage honestly.
 
 Keep short run notes (features covered, unreachable prerequisites, confirmed drift, outcome) in a scratch location, and don't commit them.

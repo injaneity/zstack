@@ -6,7 +6,7 @@ Forked from pstack 0.15.36 at commit `23ab063af02bb9b9c97936b0563879dd6bf21a05`.
 
 - **Model-invocable.** `disable-model-invocation: true` is stripped. In pi it hides a skill from the model instead of reserving it for a slash command.
 - **pi, not Cursor.** No `/loop`, cloud agents, `control-ui`, todo tool, Bugbot rubric, or `.cursor/` paths. Sessions are read from `~/.pi/agent/sessions/`, and PRs through `gh`.
-- **Repo-agnostic.** Project rules live in each repo's own `AGENTS.md`, and onigiri-mode's repo rules defer to it.
+- **Repo-agnostic.** Project rules live in each repo's own `AGENTS.md`, and wooper-mode's repo rules defer to it.
 - **Models per role live in the config.** pstack named a model per role inside its skills. zstack names none in skills or agent files. `[models]` in the config maps each role to a provider and model.
 
 ## Subagents
@@ -58,3 +58,7 @@ They differ from that commit in three places, all for the bundled checker (`bin/
 | `why`'s vendor source guides, `bugbot-triage` | Each assumed a tool or bot we don't use. |
 | `watch-pr`, `check-plan.mjs`, the merge gate | Tooling tied to one deployment or to the coordinator plan shape. |
 | `figure-it-out`, `show-me-your-work` (0.3.0) | No pi session ever read either SKILL.md, and no run wrote a `decisions.tsv`. Their two lines that earned a place, a failing done-predicate with riskiest-first units and a per-decision log with evidence pointers, are in onigiri-mode's Run it well. |
+
+## Wooper mode succession
+
+The original skill, PR playbook and Pi prompt from `19a617becfc5f751c81f9a09246ec1d21ac1af93` are preserved in [the Onigiri archive](archive/2026-11-30-onigiri-mode/SHA256SUMS). Each checksum is relative to that archive directory. Wooper retains the worker workflow and assigns scheduled report reading to the orchestrator.
