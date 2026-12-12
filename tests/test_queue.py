@@ -1297,8 +1297,8 @@ class Release(Case):
         self.status = {"t-a": "waiting", "t-p": "running"}
         self.updated["t-a"], self.shown = ago(idle + 1), {"t-p": {**work, "pendingRequestCount": 1}}
         got = pass_(40)
-        freed = (f"its thread showed nothing new for run.idle_min ({idle} minutes) and has not ended, so its slot is freed, and it runs again "
-                 "once that thread ends")
+        freed = (f"its thread showed nothing new for run.idle_min ({idle} minutes) and has not ended, so its slot is free and the queue "
+                 "waits for that thread to end")
         said = {"a": freed, "p": f"PR 40 waits for the owner: the verifier has not passed head {H1}; {freed}"}
         self.assertEqual(sorted((x["released"], x["state"], x["why"]) for x in got["released"]), [(k, "waiting", v) for k, v in said.items()])
         got_q = self.file()
@@ -1315,6 +1315,64 @@ class Release(Case):
         self.assertEqual((got["kept"], [x["id"] for x in got["launched"]]), ([], ["a"]))
         self.assertEqual((sorted(got_q["running"]), sorted(got_q["tasks"])), (["a", "b"], ["p"]))
 
+    def test_after_idle_only_the_original_thread_can_finish_without_a_second_launch(self):
+        self.pol["run"]["threads"] = 1
+        self.run_("a")
+        self.add("b")
+        self.updated["t-a"] = "2000-01-01T00:00:00.000Z"
+        with self.trees():
+            queue.run_pass(self.pol)
+            self.assertEqual(list(self.file()["running"]), ["b"])
+            with patch.dict(os.environ, {queue.THREAD_VAR: "t-b"}), self.assertRaises(queue.Refused):
+                queue.complete(self.pol, "a")
+            with patch.dict(os.environ, {queue.THREAD_VAR: "t-a"}):
+                queue.complete(self.pol, "a")
+                queue.release(self.pol, hook=True)
+            self.assertIn("a", self.file()["waiting"])
+            self.status["t-a"] = "completed"
+            got = queue.run_pass(self.pol)
+            self.assertEqual(got["cleared"], [{"id": "a", "why": "nothing to merge"}])
+            self.assertNotIn("a", self.file()["tasks"])
+
+    def test_a_failed_idle_turn_retries_even_if_marked_complete(self):
+        for key in ("hook", "pass"):
+            self.run_(key)
+            self.complete(key)
+            self.updated[f"t-{key}"] = "2000-01-01T00:00:00.000Z"
+        with self.trees():
+            queue.run_pass(self.pol)
+            with patch.dict(os.environ, {queue.THREAD_VAR: "t-hook"}):
+                queue.release(self.pol, died=True)
+            self.assertFalse(queue.run_pass(self.pol)["launched"])
+            self.status = {"t-hook": "completed", "t-pass": "interrupted"}
+            got = queue.run_pass(self.pol)
+            self.assertEqual(sorted(x["id"] for x in got["launched"]), ["hook", "pass"])
+
+    def test_a_new_completion_after_an_idle_failure_supersedes_the_failed_turn(self):
+        self.run_("a")
+        self.updated["t-a"] = "2000-01-01T00:00:00.000Z"
+        with self.trees(), patch.dict(os.environ, {queue.THREAD_VAR: "t-a"}):
+            queue.run_pass(self.pol)
+            queue.release(self.pol, died=True)
+            queue.complete(self.pol, "a")
+            self.status["t-a"] = "completed"
+            self.assertEqual(queue.run_pass(self.pol)["launched"], [])
+
+    def test_after_idle_the_turn_end_hook_still_requires_a_current_verdict(self):
+        self.run_("a")
+        self.updated["t-a"] = "2000-01-01T00:00:00.000Z"
+        with self.trees():
+            queue.run_pass(self.pol)
+            self.pr_open(40)
+            queue.verified(self.pol, "a", 40, H1, "review")
+            self.pr_open(40, H2)
+            with patch.dict(os.environ, {queue.THREAD_VAR: "t-a"}), self.assertRaisesRegex(queue.Unfinished, "PR 40 has no verdict"):
+                queue.release(self.pol, hook=True)
+            queue.verified(self.pol, "a", 40, H2, "review")
+            with patch.dict(os.environ, {queue.THREAD_VAR: "t-a"}):
+                queue.release(self.pol, hook=True)
+            self.assertIn("a", self.file()["waiting"])
+
     def test_an_idle_thread_whose_pr_merges_keeps_its_worktree_until_that_thread_ends(self):
         self.run_("p")
         idle = self.pol["run"]["idle_min"]
@@ -1330,8 +1388,8 @@ class Release(Case):
         self.shown = {"t-p": {"pendingRequestCount": 1}}
         self.assertEqual([(x["released"], x["state"]) for x in pass_()["released"]], [("p", "waiting")])
         self.forge.prs[40]["state"] = "MERGED"
-        freed = (f"its thread showed nothing new for run.idle_min ({idle} minutes) and has not ended, so its slot is freed, and it runs again "
-                 "once that thread ends")
+        freed = (f"its thread showed nothing new for run.idle_min ({idle} minutes) and has not ended, so its slot is free and the queue "
+                 "waits for that thread to end")
         got = pass_()
         self.assertEqual((got["kept"], got["cleared"], tidied), ([{"id": "p", "why": f"PR 40 merged; {freed}"}], [], []))
         self.status = {"t-p": "completed"}

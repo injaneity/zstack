@@ -182,13 +182,13 @@ M = [
     (
         "end-a-turn-unverified",
         "a thread's turn ends while its open PR's head has no verdict",
-        [('(up \\/ i \\in NoTree) /\\ ~Unverified(i)', '(up \\/ i \\in NoTree)')],
+        [('/\\ (up \\/ i \\in NoTree) /\\ ~Unverified(i)', '/\\ (up \\/ i \\in NoTree)')],
         "ATurnEndsVerified",
     ),
     (
         "end-a-turn-when-the-forge-is-down",
         "a turn ends because the PR could not be read, though its head has no verdict",
-        [('(up \\/ i \\in NoTree) /\\ ~Unverified(i)', '~(up /\\ Unverified(i))')],
+        [('/\\ (up \\/ i \\in NoTree) /\\ ~Unverified(i)', '/\\ ~(up /\\ Unverified(i))')],
         "ATurnEndsVerified",
     ),
     (
@@ -303,6 +303,20 @@ M = [
         IDLES,
     ),
     (
+        "refuse-idle-completion",
+        "the original thread cannot mark its work complete after the pass frees its slot",
+        [('CanComplete(m, i) == q[m][i] = "running" \\/ (q[m][i] = "waiting" /\\ i \\in idle)', 'CanComplete(m, i) == q[m][i] = "running"')],
+        "AnIdleThreadCanComplete",
+        IDLES,
+    ),
+    (
+        "skip-idle-verdict",
+        "the turn-end hook overlooks an idle thread whose open PR has no verdict",
+        [("hook => (up \\/ i \\in NoTree) /\\ ~Unverified(i)", "hook => (up \\/ i \\in NoTree)")],
+        "ATurnEndsVerified",
+        IDLES,
+    ),
+    (
         "keep-an-ended-idle-item",
         "an item freed as idle waits for good after its old thread ends",
         [("Rerun(m, i) == IdleOver(m, i) /\\", "Rerun(m, i) == FALSE /\\ IdleOver(m, i) /\\")],
@@ -366,9 +380,19 @@ def run(checker, scratch, src, cfg, name, why, edits, rule, *conf):
 def main(checker, scratch):
     src = open(os.path.join(HERE, "Queue.tla")).read()
     cfg = open(os.path.join(HERE, "Queue.cfg")).read()
+    if "--idle" in sys.argv:
+        open(os.path.join(scratch, "Queue.tla"), "w").write(src)
+        open(os.path.join(scratch, "Queue.cfg"), "w").write(cfg.replace(*IDLES))
+        subprocess.run([checker, "-workers", "2", "-config", "Queue.cfg", "Queue.tla"], cwd=scratch, check=True, timeout=900)
+        return check_mutants(checker, scratch, src, cfg, [m for m in M if m[-1] == IDLES], 1)
     memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-    with ThreadPoolExecutor(max(1, min((os.cpu_count() or 2) // 2, memory // (8 << 30)))) as pool:
-        said = list(pool.map(lambda m: run(checker, scratch, src, cfg, *m), M))
+    workers = 1 if os.environ.get("ZSTACK_MODEL_SERIAL") else max(1, min((os.cpu_count() or 2) // 2, memory // (8 << 30)))
+    return check_mutants(checker, scratch, src, cfg, M, workers)
+
+
+def check_mutants(checker, scratch, src, cfg, mutants, workers):
+    with ThreadPoolExecutor(workers) as pool:
+        said = list(pool.map(lambda m: run(checker, scratch, src, cfg, *m), mutants))
     print("\n".join(said))
     return int(any(not x.startswith("killed") for x in said))
 
