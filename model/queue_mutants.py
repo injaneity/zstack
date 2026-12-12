@@ -14,6 +14,13 @@ IDLES = ('  Machines = {"mac", "linux"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Re
 HERE = os.path.dirname(os.path.abspath(__file__))
 M = [
     (
+        "borrow-remote-slot",
+        "a default task starts while only a targeted queue has room",
+        [(r"  /\ i \notin BlockedAuto", r"  /\ TRUE")],
+        "NoBlockedAutoLaunch",
+        ("  BlockedAuto = {}", '  BlockedAuto = {"i3"}'),
+    ),
+    (
         "launch-offline",
         "pickup reserves a slot while the required operating system is unavailable",
         [(r"Launch(m, i) == i \notin Offline /\ q", "Launch(m, i) == q")],

@@ -739,6 +739,8 @@ def first(pol, q, recheck=None):
                 continue
             item = {"id": key, "readonly": False, **q["tasks"][key]}
         missing = [name for name in required(item) if name not in available]
+        if not required(item) and not pol["host"].get("allow_auto", True):
+            missing = ["auto"]
         if missing:
             reason = "unavailable: " + ",".join(missing)
             skipped[reason] = skipped.get(reason, 0) + 1
