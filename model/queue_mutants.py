@@ -14,6 +14,14 @@ IDLES = ('  Machines = {"mac", "linux"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Re
 HERE = os.path.dirname(os.path.abspath(__file__))
 M = [
     (
+        "a-timeout-stops-settlement",
+        "a timed out removal prevents the pass from clearing another merged wait",
+        [(r"i \notin TimedOut(m)", "TimedOut(m) = {}")],
+        LIVE,
+        ('  Timeouts = {}\n  Retries = {}\n  Machines = {"mac", "linux"}\n  Garbles = {}\n  NoTree = {"i3"}',
+         '  Timeouts = {"i1"}\n  Retries = {}\n  Machines = {"mac"}\n  Garbles = {}\n  NoTree = {}'),
+    ),
+    (
         "launch-below-the-disk-floor",
         "the pass launches a thread on a machine whose free disk is below run.disk_floor_gb",
         [("  /\\ m \\notin full\n  /\\ ~(i", "  /\\ ~(i")],

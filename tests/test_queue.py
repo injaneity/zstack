@@ -1104,6 +1104,54 @@ class Approve(Case):
 
 
 class Release(Case):
+    def test_remove_timeout_keeps_the_tree_and_lets_the_pass_settle_and_launch(self):
+        clone, tree = self.root / "clone", self.root / "tree"
+        clone.mkdir()
+
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=clone, check=True, capture_output=True)
+
+        git("init", "-q")
+        (clone / "tracked").write_text("original")
+        git("add", "tracked")
+        git("commit", "-qm", "one")
+        git("update-ref", "refs/remotes/origin/main", "HEAD")
+        git("worktree", "add", "-qb", "topic", str(tree))
+        self.pol["host"]["clone"] = str(clone)
+        self.run_("a", worktree=str(tree))
+        self.run_("b")
+        for key, pr in (("a", 40), ("b", 41)):
+            self.pr_open(pr)
+            queue.verified(self.pol, key, pr, H1, "review")
+            queue.release(self.pol, key)
+        before = self.file()
+        for pr in (40, 41):
+            self.forge.prs[pr]["state"] = "MERGED"
+        self.add("c")
+        run = subprocess.run
+        attempts = []
+
+        def timeout(cmd, **kwargs):
+            if cmd[-3:] == ["worktree", "remove", str(tree)]:
+                attempts.append(cmd)
+                (tree / "tracked").unlink()
+                raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+            return run(cmd, **kwargs)
+
+        with patch.object(subprocess, "run", timeout), patch("sys.stderr", io.StringIO()) as err:
+            got = queue.run_pass(self.pol)
+        self.assertIn(f"cleanup timed out for {tree}", err.getvalue())
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(got["cleared"], [{"id": "b", "why": "PR 41 merged"}])
+        self.assertEqual([x["id"] for x in got["launched"]], ["c"])
+        self.assertEqual(self.file()["waiting"], {"a": before["waiting"]["a"]})
+        self.assertEqual(self.file()["verdicts"], {"40": before["verdicts"]["40"]})
+        self.assertTrue(tree.is_dir())
+        self.assertFalse((tree / "tracked").exists())
+        (tree / "tracked").write_text("original")
+        self.assertEqual(queue.run_pass(self.pol)["cleared"], [{"id": "a", "why": "PR 40 merged"}])
+        self.assertFalse(tree.exists())
+
     def test_a_turn_end_frees_the_slot_keeps_an_open_pr_waiting_and_a_late_verdict_still_opens_the_gate(self):
         self.pol["run"]["threads"] = 1
         self.run_("a", thread="t-a")

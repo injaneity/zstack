@@ -21,6 +21,13 @@ grep -q '^  Queues = {}$' "$tmp/direct/Queue.cfg" || { echo "FAIL  model/Queue.c
 (cd "$tmp/direct" && "$checker" -workers auto -metadir meta -config Queue.cfg Queue.tla) > "$tmp/out" 2>&1
 grep -q "Model checking completed. No error has been found." "$tmp/out" || { tail -40 "$tmp/out"; echo "FAIL  everystate did not pass model/Queue.cfg with no merge queue"; exit 1; }
 echo "ok    model/Queue.cfg with no merge queue: $(grep -E 'distinct states found' "$tmp/out" | tail -1)"
+mkdir "$tmp/timeout" && cp "$src/model/Queue.tla" "$tmp/timeout/"
+sed -e 's/^  Machines = {"mac", "linux"}$/  Machines = {"mac"}/' -e 's/^  NoTree = {"i3"}$/  NoTree = {}/' \
+  -e 's/^  Timeouts = {}$/  Timeouts = {"i1"}/' "$src/model/Queue.cfg" > "$tmp/timeout/Queue.cfg"
+(cd "$tmp/timeout" && "$checker" -workers auto -metadir meta -config Queue.cfg Queue.tla) > "$tmp/out" 2>&1
+grep -q "Model checking completed. No error has been found." "$tmp/out" ||
+  { tail -40 "$tmp/out"; echo "FAIL  settlement with a timed out removal"; exit 1; }
+echo "ok    a timed out removal leaves other merged waits free to settle"
 mkdir "$tmp/resume" && cp "$src/model/Queue.tla" "$tmp/resume/"
 sed -e 's/^  Machines = {"mac", "linux"}$/  Machines = {"mac"}/' -e 's/^  Resumes = {}$/  Resumes = {"i1", "i2", "i3"}/' -e 's/^  Retries = {}$/  Retries = {"i1"}/' \
   -e 's/^  Fills = {}$/  Fills = {"mac"}/' -e 's/^  Idles = {}$/  Idles = {"i1", "i2", "i3"}/' "$src/model/Queue.cfg" > "$tmp/resume/Queue.cfg"
