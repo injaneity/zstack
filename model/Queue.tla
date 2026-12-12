@@ -1,7 +1,7 @@
 ---- MODULE Queue ----
 EXTENDS Naturals, FiniteSets, TLC
 
-CONSTANTS Machines, Items, Cap, Accepts, Review, Pre, Prio, NoTree, Garbles, Paged, Queues, Retries, Resumes, Hooked, Fills, Idles
+CONSTANTS Machines, Items, Offline, Cap, Accepts, Review, Pre, Prio, NoTree, Garbles, Paged, Queues, Retries, Resumes, Hooked, Fills, Idles
 
 VARIABLES q, held, pre, unread, up, pr, status, stale, merged, inq, gone, lost, dropped, requeued, retried, broken, red, badMerge, okAtMerge, thread, pending, startedHeld, needless, jumped, crowded, endedUnverified, twoThreads, diedCleared, unmarkedCleared, refusedRerun, full, launchedFull, idle, cleanedLive
 
@@ -34,13 +34,13 @@ drops == <<gone, lost, dropped, requeued, retried, broken, red>>
 work == <<pre, unread, up, full, pr, status, stale, merged, inq, drops, badMerge, okAtMerge>>
 history == <<startedHeld, needless, jumped, crowded, endedUnverified, thread, pending, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, idle, cleanedLive>>
 
-Ready(m, i) == q[m][i] = "none" /\ i \in Accepts[m] /\ i \notin held
+Ready(m, i) == i \notin Offline /\ q[m][i] = "none" /\ i \in Accepts[m] /\ i \notin held
 Stands(i) == i \in dropped /\ (i \notin pre \/ i \notin Retries \/ i \in retried)
 NeedsPerson(i) == (status[i] = "review" \/ i \in Review) /\ i \notin pre
 Needed(i) == i \notin merged /\ i \notin inq /\ i \notin held /\ ~NeedsPerson(i) /\ i \notin Review
   /\ (status[i] = "none" \/ Stands(i) \/ i \in broken)
 First(m, i) == \A j \in Items : Ready(m, j) => Prio[j] <= Prio[i]
-Launch(m, i) == q[m][i] = "none" /\ i \in Accepts[m] /\ i \notin held /\ First(m, i)
+Launch(m, i) == i \notin Offline /\ q[m][i] = "none" /\ i \in Accepts[m] /\ i \notin held /\ First(m, i)
   /\ Busy(m) < Cap
   /\ m \notin full
   /\ ~(i \in Resumes /\ i \in pr)
@@ -183,6 +183,7 @@ ALiveThreadKeepsItsTree == ~cleanedLive
 HeldNeverStarted == ~startedHeld
 AResumedThreadIsNeeded == ~needless
 PriorityOrder == ~jumped
+NoOfflineLaunch == \A m \in Machines, i \in Offline : q[m][i] # "running"
 NoLowerPriorityRechecks == \A m \in Machines, i \in Items : Ready(m, i) /\ First(m, i) =>
   (\A j \in Rechecks(m, i) : Prio[j] = Prio[i])
 OnlyAVerifiedAllowedHeadMerges == ~badMerge

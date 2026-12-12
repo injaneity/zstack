@@ -25,7 +25,8 @@ USAGE = (
     "  queue.py maintain                settle waiting items without launching a thread\n"
     "  queue.py pass                    one pass of the machine: clear what has finished, free the slot of a thread\n"
     "                                   that died, and launch a thread for each ready item, up to the cap\n"
-    "  queue.py add <id> [--priority N] [--preapproved]\n"
+    "  queue.py add <id> [--os OS[,OS...]] [--priority N] [--preapproved]\n"
+    "                                   auto (default) or one or more of linux, macos, windows\n"
     "                                   a task from the orchestrator; its text on stdin\n"
     "  queue.py approve <id>            the owner preapproves an item already a task, running or waiting: its thread may\n"
     "                                   merge a passed head, and a pass merges its waiting PR once that head may merge, or\n"
@@ -651,6 +652,33 @@ def locked(pol, fn):
         return out
 
 
+SYSTEMS = ("linux", "macos", "windows")
+
+
+def target_os(value):
+    parts = value.lower().split(",")
+    if parts == ["auto"]:
+        return "auto"
+    if len(parts) != len(set(parts)) or set(parts) - set(SYSTEMS):
+        raise Refused("--os takes auto or a comma-separated list of linux, macos and windows")
+    return ",".join(name for name in SYSTEMS if name in parts)
+
+
+def labelled_os(labels):
+    names = {label.lower() for label in labels}
+    return ",".join(name for name in SYSTEMS if name in names or f"os:{name}" in names) or "auto"
+
+
+def routes(pol):
+    native = {"linux": "linux", "darwin": "macos", "win32": "windows"}.get(sys.platform)
+    return pol["host"].get("routes", {native: "Run locally."} if native else {})
+
+
+def required(item):
+    target = item.get("os", "auto")
+    return [] if target == "auto" else target.split(",")
+
+
 def work(pol, q):
     errors = []
     cands, prs = candidates(errors, pol), open_prs(errors, pol["merge"]["repo"])
@@ -662,7 +690,7 @@ def work(pol, q):
             continue
         pre = c["kind"] == "issue" and bool(set(c["labels"]) & set(pol["merge"]["preapproved_labels"]))
         ready.append({"id": c["id"], "kind": c["kind"], "n": c["n"], "priority": rank(c["labels"]), "at": c["created"],
-                      "preapproved": pre, "task": task(c, pol), "title": c["title"], "readonly": teammate(c, pol)})
+                      "os": labelled_os(c["labels"]), "preapproved": pre, "task": task(c, pol), "title": c["title"], "readonly": teammate(c, pol)})
     ready += [{"id": k, "kind": "task", "n": None, "readonly": False, **t} for k, t in q["tasks"].items() if k not in q["running"]]
     ready.sort(key=lambda x: (-x["priority"], x["at"], x["id"]))
     return ready, skipped, errors, {c["id"] for c in cands}
@@ -696,8 +724,12 @@ def first(pol, q, recheck=None):
     ready, skipped, errors, listed_ids = work(pol, q)
     if errors:
         return None, errors[0], skipped, None
+    available = set(routes(pol))
+    for running in q["running"].values():
+        available -= set(required(running)).intersection(pol["host"].get("exclusive", []))
     for item in ready:
-        if recheck and item.get("pr"):
+        fixed_offline = item["kind"] == "task" and not available.issuperset(required(item))
+        if recheck and item.get("pr") and not fixed_offline:
             key = item["id"]
             unresume(q, key)
             state, why = outcome(pol, q, key, recheck=True)
@@ -706,11 +738,17 @@ def first(pol, q, recheck=None):
             if state != "tasks":
                 continue
             item = {"id": key, "readonly": False, **q["tasks"][key]}
+        missing = [name for name in required(item) if name not in available]
+        if missing:
+            reason = "unavailable: " + ",".join(missing)
+            skipped[reason] = skipped.get(reason, 0) + 1
+            continue
         return item, None, skipped, listed_ids
     return None, "nothing is ready", skipped, listed_ids
 
 
-def add(pol, ident, said, priority, preapproved=False):
+def add(pol, ident, said, priority, preapproved=False, target="auto"):
+    target = target_os(target)
     if not re.fullmatch(ID, ident) or not said.strip():
         raise Refused("an id of letters, digits, . _ - and a task on stdin")
 
@@ -718,7 +756,7 @@ def add(pol, ident, said, priority, preapproved=False):
         for part in ("tasks", "running", "waiting"):
             if ident in q[part]:
                 raise Refused(f"{ident} is already {'a task' if part == 'tasks' else part}")
-        q["tasks"][ident] = {"task": said.strip(), "title": said.strip().splitlines()[0][:120], "priority": priority,
+        q["tasks"][ident] = {"os": target, "task": said.strip(), "title": said.strip().splitlines()[0][:120], "priority": priority,
                              "preapproved": preapproved, "at": now()}
         return q["tasks"][ident], True
     return locked(pol, go)
@@ -763,7 +801,17 @@ questions:
 def brief(pol, it):
     env = {"ZSTACK_CONFIG": CONFIG, "ZSTACK_MACHINE": os.environ.get("ZSTACK_MACHINE"), "ZSTACK_REPO": pol["merge"]["repo"]}
     said = "\n".join(f"- {r['text']}" for r in invariants(want=pol["merge"]["repo"])["guidance"])
-    return BRIEF.format(id=it["id"], task=it["task"], clone=pol["host"]["clone"], queue=os.path.join(PKG, "queue.py"),
+    systems = required(it)
+    available = routes(pol)
+    plan = ""
+    if systems:
+        plan = ("Required operating systems: " + ", ".join(systems) + ". Verify on each in this same thread. "
+                "Report the revision, results and any blockers separately for each OS. Never substitute a different OS.\n"
+                + "\n".join(f"- {name}: {available[name]}" for name in systems) + "\n\n")
+    elif "routes" in pol["host"]:
+        plan = ("Choose the operating systems this task requires. Report any unavailable targets. Available in this thread:\n"
+                + "\n".join(f"- {name}: {how}" for name, how in available.items()) + "\n\n")
+    return BRIEF.format(id=it["id"], task=plan + it["task"], clone=pol["host"]["clone"], queue=os.path.join(PKG, "queue.py"),
                         guidance=said, env=" ".join(f"{k}={shlex.quote(v)}" for k, v in env.items() if v))
 
 
@@ -812,7 +860,7 @@ def step(pol, *, include_waiting=True, admit=None):
         q["done"] = [d for d in q["done"] if d not in gone]
         if up:
             q["running"][up["id"]] = {**{k: up[k] for k in ("kind", "n", "preapproved", "readonly", "title", "priority")},
-                                      **{k: up[k] for k in ("dropped", "seen", "queued", "requeued", "kept") if k in up},
+                                      **{k: up[k] for k in ("os", "dropped", "seen", "queued", "requeued", "kept") if k in up},
                                       "thread": None, "worktree": None, "pr": up.get("pr"), "at": now(ms=True), "logged": True}
             if up["kind"] == "task":
                 q["running"][up["id"]]["task"] = q["tasks"][up["id"]]
@@ -1353,7 +1401,8 @@ def resume(pol, q, key, it, live, need):
     was = row.get("was") or row.get("task") or f"{repo}#{it['n']}: {it['title']}"
     keep = {k: it[k] for k in ("dropped", "seen", "queued", "requeued") if k in it}
     priority = it["priority"] if "priority" in it else row["priority"] if "priority" in row else rank(labels_of(pol, it, live))
-    common = {"was": was, "title": it["title"], "priority": priority, "preapproved": it["preapproved"],
+    target = row.get("os", it.get("os", "auto")) if it["kind"] == "task" else labelled_os(labels_of(pol, it, live))
+    common = {"os": target, "was": was, "title": it["title"], "priority": priority, "preapproved": it["preapproved"],
               "at": row.get("at") or it["at"], "kind": it["kind"], "n": it["n"], "pr": pr, **keep}
     kept = [x for x in it.get("kept", []) if listed(pol, x)[1]] + ([] if tidy(pol, it, True) else [it["worktree"]])
     told = "".join(f"\nAn old thread's worktree {x} still holds work that is not on the remote: read it with `git -C {shlex.quote(x)} status` and "
@@ -1538,7 +1587,7 @@ def unresume(q, key):
     row = q["tasks"].pop(key)
     q["waiting"][key] = {**{k: row[k] for k in ("kind", "n", "pr", "preapproved", "title", "priority", "at")}, "readonly": False,
                          "thread": None, "worktree": None, "resumed": True,
-                         **{k: row[k] for k in ("dropped", "seen", "queued", "requeued", "kept") if k in row},
+                         **{k: row[k] for k in ("os", "dropped", "seen", "queued", "requeued", "kept") if k in row},
                          **({"task": row} if row["kind"] == "task" else {})}
 
 
@@ -1818,10 +1867,16 @@ def pre_push(argv, stdin):
 
 def queue_command(pol, argv, stdin):
     if argv[:1] == ["add"] and len(argv) >= 2:
-        rest = [a for a in argv[2:] if a != "--preapproved"]
-        prio = not rest or (len(rest) == 2 and rest[0] == "--priority" and re.fullmatch(r"-?\d+", rest[1]))
-        if argv[2:].count("--preapproved") <= 1 and prio:
-            return add(pol, argv[1], stdin.read(), int(rest[1]) if rest else 0, "--preapproved" in argv)
+        opts = {}
+        args = iter(argv[2:])
+        for flag in args:
+            if flag in opts or flag not in ("--os", "--priority", "--preapproved"):
+                return None
+            value = True if flag == "--preapproved" else next(args, None)
+            if value is None or (flag == "--priority" and not re.fullmatch(r"-?\d+", value)):
+                return None
+            opts[flag] = value
+        return add(pol, argv[1], stdin.read(), int(opts.get("--priority", 0)), "--preapproved" in opts, opts.get("--os", "auto"))
     if argv == ["maintain"]:
         return maintain(pol)
     if argv in (["pass"], ["pickup"]):

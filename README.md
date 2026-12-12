@@ -79,3 +79,16 @@ A host can call `run_pass(policy, pickup_only=True, admit=callback)`. The callba
 ## license
 
 MIT, retained from pstack. Copyright (c) 2026 Lauren Tan for everything derived from it, including the three skills copied verbatim from pstack. Fork changes are under the same license. `pi/subagent/` is from pi, MIT, Copyright (c) 2025 Mario Zechner.
+
+## Operating system targets
+
+```sh
+echo 'Check the desktop installer' | ./queue.py add installer --os windows
+echo 'Verify the clipboard' | ./queue.py add clipboard --os linux,macos,windows --priority 5
+```
+
+Omit `--os` or use `auto` to let the thread choose. Explicit targets require every listed system. The queue reads case-insensitive `Linux`, `macOS` and `Windows` labels, including the `os:` prefix, on issues and review requests. Machine ownership labels still decide which queue takes an item. Manual targets survive retries. A resumed issue uses current issue and PR labels, and a resumed review uses current PR labels.
+
+The standalone queue offers its local OS. Before calling `run_pass`, a host adapter can set `policy["host"]["routes"]` to a map of available OS names to execution instructions. Probe remote machines outside the queue lock. List single-use targets in `policy["host"]["exclusive"]` to allow only one running reservation per such target in this repo. The host coordinates shared resources across repos.
+
+Pickup skips unavailable targets without reserving a slot and tries the next item in priority order. Each selected task has one T3 thread. Its brief tells the agent how to run each check and report results. Availability is a snapshot. If a target disappears mid-run, report the blocker and leave the task unfinished for retry.
