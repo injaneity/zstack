@@ -1024,7 +1024,11 @@ SPARSE = ("# zstack parked", "/AGENTS.md", "/CLAUDE.md", "/README.md", "/.gitign
 
 
 def restore(top, sparse):
-    if read_text(sparse) != "\n".join(SPARSE) + "\n":
+    try:
+        with open(sparse, "rb") as patterns:
+            if patterns.read() != ("\n".join(SPARSE) + "\n").encode():
+                return []
+    except OSError:
         return []
     if git("-C", top, "config", "--bool", "core.sparseCheckout") != (0, "true\n"):
         return []
@@ -1051,7 +1055,9 @@ def shrink(pol, q, it, live):
     if rc or len(dirs.splitlines()) != 2:
         return
     admin, common = dirs.splitlines()
-    if os.path.dirname(admin) != os.path.join(common, "worktrees") or os.path.lexists(os.path.join(admin, "locked")):
+    if os.path.dirname(admin) != os.path.join(common, "worktrees"):
+        return
+    if any(os.path.lexists(os.path.join(admin, name)) for name in ("locked", "index.lock", "MERGE_HEAD", "rebase-apply", "rebase-merge")):
         return
     if git("-C", path, "config", "--bool", "core.sparseCheckout") not in ((1, ""), (0, "false\n")):
         return
@@ -1059,7 +1065,7 @@ def shrink(pol, q, it, live):
         return
     if git("-C", path, "rev-list", "-1", "HEAD", "--not", "--remotes") != (0, ""):
         return
-    if git("-C", path, "status", "--porcelain", "--ignored", "--untracked-files=all", "--ignore-submodules=none") != (0, ""):
+    if git("-C", path, "status", "--porcelain", "--ignored", "--untracked-files=normal", "--ignore-submodules=none") != (0, ""):
         return
     seen = t3(pol, "show", it["thread"], "--messages", "0")
     thread = seen.get("thread") if isinstance(seen, dict) else None

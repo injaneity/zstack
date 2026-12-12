@@ -1734,6 +1734,14 @@ class Release(Case):
         queue.step(self.pol)
         self.assertTrue(code.exists())
         git("worktree", "unlock", str(tree), cwd=clone)
+        for extra in ({"pendingBackgroundTasks": ["build"]}, {"worktreePath": str(clone)}):
+            with patch.dict(self.shown["t-a"], extra):
+                queue.step(self.pol)
+                self.assertTrue(code.exists())
+        git("update-ref", "-d", "refs/remotes/origin/topic", cwd=clone)
+        queue.step(self.pol)
+        self.assertTrue(code.exists())
+        git("update-ref", "refs/remotes/origin/topic", head, cwd=clone)
         self.add("b")
         with patch.object(queue, "disk_free", lambda path: 1 if code.exists() else 2**50):
             self.assertEqual(queue.step(self.pol)["launched"]["id"], "b")
