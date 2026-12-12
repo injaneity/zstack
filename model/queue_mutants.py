@@ -14,6 +14,19 @@ IDLES = ('  Machines = {"mac", "linux"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Re
 HERE = os.path.dirname(os.path.abspath(__file__))
 M = [
     (
+        "recheck-all-resumes",
+        "pickup checks lower priority PRs before trying the first candidate",
+        [(r"Ready(m, j) /\ Prio[j] >= Prio[i]", "Ready(m, j)")],
+        "NoLowerPriorityRechecks",
+        RESUMES,
+    ),
+    (
+        "maintenance-needs-a-pickup",
+        "waiting PRs cannot merge when there is no work to launch",
+        [("PassMerge(m, i) == PassReady(m, i) /\\ Merge", "PassMerge(m, i) == PassReady(m, i) /\\ PickupReady(m) /\\ Merge")],
+        LIVE,
+    ),
+    (
         "a-timeout-stops-settlement",
         "a timed out removal prevents the pass from clearing another merged wait",
         [(r"i \notin TimedOut(m)", "TimedOut(m) = {}")],
