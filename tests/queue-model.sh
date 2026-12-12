@@ -1,9 +1,17 @@
 #!/bin/bash
 set -u
 src="$(cd "$(dirname "$0")/.." && pwd)"
+if [[ ${1-} != --scoped ]]; then
+    exec python3 -I "$src/tests/model_scope.py" bash "$0" --scoped "$@"
+fi
+shift
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 checker=$src/bin/everystate
 "$checker" -help > /dev/null || { echo "FAIL  no checker: see the line above"; exit 1; }
+if [[ ${1-} == --idle ]]; then
+    python3 -I "$src/model/queue_mutants.py" "$checker" "$tmp" --idle
+    exit $?
+fi
 mkdir "$tmp/spec" && cp "$src/model/Queue.tla" "$src/model/Queue.cfg" "$tmp/spec/"
 (cd "$tmp/spec" && "$checker" -workers auto -metadir meta -config Queue.cfg Queue.tla) > "$tmp/out" 2>&1
 grep -q "Model checking completed. No error has been found." "$tmp/out" || { tail -40 "$tmp/out"; echo "FAIL  everystate did not pass model/Queue.cfg"; exit 1; }

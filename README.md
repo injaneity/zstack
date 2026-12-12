@@ -60,6 +60,7 @@ An invariant names a value by its key in braces (`{merge.repo}`) and `queue.py` 
 - **`create-verification-skill`** and **`maintain-verification-skill`**: generate a repo's own `verify-<app>` skill that launches the real app, drives it like a user and captures evidence, then keep its feature map honest.
 - **`statechart`**, **`create-formal-verification-skill`** and **`maintain-formal-verification-skill`**: pstack's own text, changed only to use the bundled checker. statechart model-checks a TLA+ spec and draws it as a Mermaid statechart.
 - **`bin/everystate`**: a TLA+ model checker with TLC's command line and output and no Java, built on first use from a fork pinned to one commit. statechart and `tests/queue-model.sh` both check with it, and nothing in the package runs Java. All three are slash-command only.
+- Run `tests/queue-model.sh --idle` for the idle-thread model and its mutants. Run `tests/queue-model.sh` for the full suite. Checkouts sharing a cache take one lock. On Linux with a systemd user manager and cgroup v2, the checks run serially with two CPUs, no swap and half the available memory under the tightest ancestor limit. A resource failure leaves the check incomplete.
 - **The guard** (`hooks/`, with its pi adapter in `pi/rule-guard.ts`): refuses the calls that would break an invariant. `hooks/README.md` lists them.
 - **The pi extensions** `subagent` (`pi/README.md`) and `tool-guard`, which bounds a bash call that declares no timeout by `run.idle_min`.
 
