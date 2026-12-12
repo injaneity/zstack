@@ -47,7 +47,8 @@ Launch(m, i) == q[m][i] = "none" /\ i \in Accepts[m] /\ i \notin held /\ First(m
   /\ Set(m, i, "running") /\ pending' = pending \cup {i} /\ twoThreads' = (twoThreads \/ i \in pending \/ i \in thread)
   /\ jumped' = (jumped \/ ~First(m, i)) /\ startedHeld' = (startedHeld \/ i \in held) /\ crowded' = (crowded \/ Busy(m) >= Cap) /\ launchedFull' = (launchedFull \/ m \in full)
   /\ UNCHANGED <<held, work, needless, endedUnverified, thread, diedCleared, unmarkedCleared, refusedRerun, idle, cleanedLive>>
-Relaunch(m, i) == q[m][i] = "none" /\ i \in Resumes /\ i \in pr /\ i \notin held /\ i \in Accepts[m] /\ First(m, i) /\ Busy(m) < Cap /\ m \notin full
+Rechecks(m, i) == {j \in Resumes : j \in pr /\ Ready(m, j) /\ Prio[j] >= Prio[i]}
+Relaunch(m, i) == q[m][i] = "none" /\ i \in Rechecks(m, i) /\ i \notin held /\ i \in Accepts[m] /\ First(m, i) /\ Busy(m) < Cap /\ m \notin full
   /\ Needed(i)
   /\ Set(m, i, "running") /\ twoThreads' = (twoThreads \/ i \in pending \/ i \in thread) /\ pending' = pending \cup {i}
   /\ jumped' = (jumped \/ ~First(m, i)) /\ startedHeld' = (startedHeld \/ i \in held)
@@ -154,9 +155,12 @@ Shrink(m, i) == m \in full /\ q[m][i] = "waiting" /\ i \in pr /\ i \notin merged
 Prune(m) == m \in full /\ full' = full \ {m} /\ UNCHANGED <<q, held, pre, unread, up, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
 Mend(i) == i \in unread /\ unread' = unread \ {i} /\ UNCHANGED <<q, held, pre, up, full, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
 
+PickupReady(m) == Busy(m) < Cap /\ m \notin full /\ (\E j \in Items : Ready(m, j))
+Maintain(m, i) == PassMerge(m, i) \/ Dequeue(m, i) \/ Observe(m, i) \/ Settle(m, i)
+
 Next ==
   \/ \E m \in Machines, i \in Items :
-       Launch(m, i) \/ Relaunch(m, i) \/ Push(m, i) \/ ThreadMerge(m, i) \/ PassMerge(m, i) \/ Dequeue(m, i) \/ Observe(m, i) \/ TurnEnd(m, i) \/ Freed(m, i) \/ Die(m, i) \/ Idle(m, i) \/ IdleEnds(m, i) \/ Rerun(m, i) \/ Abort(m, i) \/ Settle(m, i)
+       Launch(m, i) \/ Relaunch(m, i) \/ Push(m, i) \/ ThreadMerge(m, i) \/ Maintain(m, i) \/ TurnEnd(m, i) \/ Freed(m, i) \/ Die(m, i) \/ Idle(m, i) \/ IdleEnds(m, i) \/ Rerun(m, i) \/ Abort(m, i)
        \/ Shrink(m, i) \/ Resume(m, i) \/ Unresume(m, i) \/ Unblock(m, i)
        \/ Verdict(m, i, "auto") \/ Verdict(m, i, "review") \/ Verdict(m, i, "none")
   \/ \E i \in Items : HumanMerge(i) \/ Hold(i) \/ Unhold(i) \/ Approve(i) \/ Garble(i) \/ Mend(i) \/ Break(i) \/ Redden(i) \/ Started(i) \/ Lost(i)
@@ -179,6 +183,8 @@ ALiveThreadKeepsItsTree == ~cleanedLive
 HeldNeverStarted == ~startedHeld
 AResumedThreadIsNeeded == ~needless
 PriorityOrder == ~jumped
+NoLowerPriorityRechecks == \A m \in Machines, i \in Items : Ready(m, i) /\ First(m, i) =>
+  (\A j \in Rechecks(m, i) : Prio[j] = Prio[i])
 OnlyAVerifiedAllowedHeadMerges == ~badMerge
 AnIdleThreadCanComplete == \A m \in Machines, i \in Items : (q[m][i] = "waiting" /\ i \in idle /\ i \in thread) => CanComplete(m, i)
 ATurnEndsVerified == ~endedUnverified

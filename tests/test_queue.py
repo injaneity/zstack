@@ -508,6 +508,72 @@ class Approve(Case):
         return [next(x[6:] for x in a if x.startswith("id=")) for a in self.forge.calls
                 if a[:2] == ("api", "graphql") and any(x.startswith("query=") and mutation in x for x in a)]
 
+    def test_pickup_skips_waiting_prs_and_maintenance_never_launches(self):
+        self.waiting("a", said="auto")
+        self.add("b")
+        with patch.object(queue, "outcome", side_effect=AssertionError("scanned waiting PR")):
+            got = queue.queue_command(self.pol, ["pickup"], None)
+        self.assertEqual([x["id"] for x in got["launched"]], ["b"])
+        self.add("c")
+        with patch.object(queue, "launch", side_effect=AssertionError("maintenance launched")):
+            queue.queue_command(self.pol, ["maintain"], None)
+        self.assertEqual(self.merges(), ["40"])
+        self.assertIn("c", self.file()["tasks"])
+
+    def test_pickup_rechecks_admission_before_reserving(self):
+        self.add("a")
+        for samples in ([False], [True, False]):
+            decisions = iter(samples)
+            got = queue.run_pass(self.pol, pickup_only=True, admit=lambda running, decisions=decisions: next(decisions))
+            self.assertEqual(got["launched"], [])
+            self.assertIn("a", self.file()["tasks"])
+        got = queue.run_pass(self.pol, pickup_only=True, admit=lambda running: running < 1)
+        self.assertEqual([x["id"] for x in got["launched"]], ["a"])
+
+    def test_maintenance_returns_work_to_pickup_which_rechecks_the_hold(self):
+        self.waiting("a", said="fail")
+        self.status = {"t-a": "completed"}
+        queue.maintain(self.pol)
+        self.assertIn("a", self.file()["tasks"])
+        self.forge.prs[40]["labels"] = [M["hold_label"]]
+        self.assertEqual(queue.run_pass(self.pol, pickup_only=True)["launched"], [])
+        self.assertIn("a", self.file()["waiting"])
+
+    def test_pickup_rechecks_only_until_the_slot_is_filled(self):
+        self.pol["run"]["threads"] = 1
+        for n, key in enumerate("abc", 40):
+            self.waiting(key, pr=n, said="fail")
+        self.status = {f"t-{key}": "completed" for key in "abc"}
+        queue.maintain(self.pol)
+        pending = self.file()["tasks"]["c"]
+        self.forge.prs[40]["labels"] = [M["hold_label"]]
+        with patch.object(queue, "outcome", wraps=queue.outcome) as check:
+            got = queue.run_pass(self.pol, pickup_only=True)
+        self.assertEqual([call.args[2] for call in check.call_args_list], ["a", "b"])
+        self.assertEqual([row["id"] for row in got["launched"]], ["b"])
+        self.assertIn("a", self.file()["waiting"])
+        self.assertEqual(self.file()["tasks"]["c"], pending)
+
+    def test_pickup_leaves_resumed_prs_in_the_merge_queue_or_with_unreadable_queue_state(self):
+        self.waiting("queued", pr=40, said="fail")
+        self.waiting("unread", pr=41, said="fail")
+        self.status = {"t-queued": "completed", "t-unread": "completed"}
+        queue.maintain(self.pol)
+        self.assertEqual(sorted(self.file()["tasks"]), ["queued", "unread"])
+        self.forge.prs[40]["inq"], self.forge.prs[41]["inq"] = True, "down"
+        got = queue.run_pass(self.pol, pickup_only=True)
+        self.assertEqual(got["launched"], [])
+        self.assertEqual(sorted(self.file()["waiting"]), ["queued", "unread"])
+        self.assertEqual(self.file()["waiting"]["queued"]["queued"], H1)
+
+    def test_pass_checks_a_waiting_pr_once_while_filling_multiple_slots(self):
+        self.waiting("a")
+        self.add("b")
+        self.add("c")
+        with patch.object(queue, "outcome", wraps=queue.outcome) as check:
+            self.assertEqual(len(queue.run_pass(self.pol)["launched"]), 2)
+        self.assertEqual(check.call_count, 1)
+
     def test_approve_preapproves_a_task_a_running_or_a_waiting_item_and_nothing_else(self):
         self.run_("r", thread="t-r")
         self.waiting("w", pr=41)
@@ -2016,7 +2082,7 @@ class Cli(Case):
             self.assertEqual(queue.main(["add", "b", "--priority"], stdin=io.StringIO("task")), 2)
             self.assertEqual(queue.main(["add", "c", "--preapproved", "--priority", "1"], stdin=io.StringIO("task")), 0)
             self.assertEqual(queue.main(["add", "d", "--preapproved", "--preapproved"], stdin=io.StringIO("task")), 2)
-            for gone in (["pickup"], ["holds"], ["hold", "add", "x"], ["start", "a"], ["claim", "a", "t-1", "/w"], ["next"], ["pass", "a"], ["nope"]):
+            for gone in (["holds"], ["hold", "add", "x"], ["start", "a"], ["claim", "a", "t-1", "/w"], ["next"], ["pass", "a"], ["nope"]):
                 self.assertEqual(queue.main(gone), 2, gone)
             self.assertEqual(queue.main(["pass"]), 0)
             self.assertEqual(sorted(self.file()["running"]), ["a", "c"])
