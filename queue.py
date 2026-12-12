@@ -1303,6 +1303,7 @@ def complete(pol, ident):
             raise Refused(f"{ident} is not running, so there is no turn of it to mark complete")
         if not thread or it["thread"] != thread:
             raise Refused(f"this is not {ident}'s own thread: only the thread that made its deliverable marks it complete")
+        it.pop("died", None)
         it["complete"] = True
         return {"complete": ident}, True
     return locked(pol, go)
