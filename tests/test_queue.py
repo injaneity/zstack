@@ -577,7 +577,9 @@ class Approve(Case):
         self.pol["host"]["routes"] = {}
         queue.maintain(self.pol)
         self.assertEqual(self.file()["tasks"]["a"]["os"], "macos")
-        self.assertFalse(queue.run_pass(self.pol, pickup_only=True)["launched"])
+        with patch.object(queue, "outcome", wraps=queue.outcome) as check:
+            self.assertFalse(queue.run_pass(self.pol, pickup_only=True)["launched"])
+            check.assert_not_called()
         self.assertEqual(self.file()["tasks"]["a"]["os"], "macos")
         self.pol["host"]["routes"]["macos"] = "ssh"
         self.assertEqual(self.start("a")["os"], "macos")

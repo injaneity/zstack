@@ -728,7 +728,8 @@ def first(pol, q, recheck=None):
     for running in q["running"].values():
         available -= set(required(running)).intersection(pol["host"].get("exclusive", []))
     for item in ready:
-        if recheck and item.get("pr"):
+        fixed_offline = item["kind"] == "task" and not available.issuperset(required(item))
+        if recheck and item.get("pr") and not fixed_offline:
             key = item["id"]
             unresume(q, key)
             state, why = outcome(pol, q, key, recheck=True)
