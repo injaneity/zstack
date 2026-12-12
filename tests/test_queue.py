@@ -508,6 +508,80 @@ class Approve(Case):
         return [next(x[6:] for x in a if x.startswith("id=")) for a in self.forge.calls
                 if a[:2] == ("api", "graphql") and any(x.startswith("query=") and mutation in x for x in a)]
 
+    def test_os_pickup_defers_unavailable_targets_and_runs_the_next_item(self):
+        routes = {"linux": "local"}
+        self.pol["host"]["routes"] = routes
+        args = ["add", "multi", "--priority", "10", "--os", "Windows,macOS,linux", "--preapproved"]
+        row = queue.queue_command(self.pol, args, io.StringIO("check all"))
+        self.assertEqual(row["os"], "linux,macos,windows")
+        self.assertTrue(row["preapproved"])
+        queue.add(self.pol, "local", "test", 1, target="linux")
+        got = queue.step(self.pol)
+        self.assertEqual(got["launched"]["id"], "local")
+        self.assertIn("multi", self.file()["tasks"])
+        routes["macos"] = "remote desktop"
+        self.assertIsNone(queue.step(self.pol)["launched"])
+        routes["windows"] = "disposable guest"
+        self.assertEqual(self.start("multi")["os"], row["os"])
+        brief = queue.brief(self.pol, self.briefed[-1])
+        for text in routes.values():
+            self.assertIn(text, brief)
+
+    def test_os_labels_and_single_guest(self):
+        self.pol["host"].update(routes={"windows": "guest", "macos": "ssh"}, exclusive=["windows"])
+        self.cands = [cand(1, labels=["macOS", "Windows", "bug"]), cand(2, labels=["windows"])]
+        self.assertEqual(self.start("app-1")["os"], "macos,windows")
+        self.assertIsNone(queue.step(self.pol)["launched"])
+        self.add("ordinary")
+        self.start("ordinary")
+
+    def test_os_refuses_ambiguous_or_unknown_values(self):
+        for bad in ("auto,linux", "macos,", "linux,linux", "plan9", ""):
+            with self.assertRaises(queue.Refused):
+                queue.queue_command(self.pol, ["add", "bad", "--os", bad], io.StringIO("test"))
+        for bad in (["--os"], ["--os", "linux", "--os", "windows"]):
+            self.assertIsNone(queue.queue_command(self.pol, ["add", "bad", *bad], io.StringIO("test")))
+
+    def test_os_refreshes_issue_and_pr_labels_before_relaunch(self):
+        self.pol["host"]["routes"] = {"linux": "local"}
+        self.cands = [cand(7, labels=["Linux"])]
+        self.start("app-7")
+        self.cands = []
+        self.pr_open(47)
+        self.forge.issues[7] = ["Linux"]
+        queue.verified(self.pol, "app-7", 47, H1, "fail")
+        queue.release(self.pol, "app-7")
+        self.status = {"t-app-7": "completed"}
+        queue.maintain(self.pol)
+        self.forge.issues[7] = ["os:macos"]
+        self.forge.prs[47]["labels"] = ["Windows"]
+        self.assertFalse(queue.run_pass(self.pol, pickup_only=True)["launched"])
+        self.assertEqual(self.file()["tasks"]["app-7"]["os"], "macos,windows")
+
+    def test_os_survives_unfinished_task_without_pr(self):
+        self.pol["host"]["routes"] = {"windows": "guest"}
+        queue.add(self.pol, "a", "test", 1, target="windows")
+        self.start("a")
+        with self.trees():
+            queue.release(self.pol, "a")
+        self.assertEqual(self.file()["tasks"]["a"]["os"], "windows")
+
+    def test_os_survives_maintenance_and_pickup_recheck(self):
+        self.pol["host"]["routes"] = {"macos": "ssh"}
+        queue.add(self.pol, "a", "test", 1, target="macos")
+        self.start("a")
+        self.pr_open(40)
+        queue.verified(self.pol, "a", 40, H1, "fail")
+        queue.release(self.pol, "a")
+        self.status = {"t-a": "completed"}
+        self.pol["host"]["routes"] = {}
+        queue.maintain(self.pol)
+        self.assertEqual(self.file()["tasks"]["a"]["os"], "macos")
+        self.assertFalse(queue.run_pass(self.pol, pickup_only=True)["launched"])
+        self.assertEqual(self.file()["tasks"]["a"]["os"], "macos")
+        self.pol["host"]["routes"]["macos"] = "ssh"
+        self.assertEqual(self.start("a")["os"], "macos")
+
     def test_pickup_skips_waiting_prs_and_maintenance_never_launches(self):
         self.waiting("a", said="auto")
         self.add("b")

@@ -14,6 +14,13 @@ IDLES = ('  Machines = {"mac", "linux"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Re
 HERE = os.path.dirname(os.path.abspath(__file__))
 M = [
     (
+        "launch-offline",
+        "pickup reserves a slot while the required operating system is unavailable",
+        [(r"Launch(m, i) == i \notin Offline /\ q", "Launch(m, i) == q")],
+        "NoOfflineLaunch",
+        ("  Offline = {}", '  Offline = {"i3"}'),
+    ),
+    (
         "recheck-all-resumes",
         "pickup checks lower priority PRs before trying the first candidate",
         [(r"Ready(m, j) /\ Prio[j] >= Prio[i]", "Ready(m, j)")],
