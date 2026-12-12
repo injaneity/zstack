@@ -21,6 +21,8 @@ from datetime import datetime, timezone
 PKG = os.path.dirname(os.path.realpath(__file__))
 USAGE = (
     "The queue:\n"
+    "  queue.py pickup                  reconcile running threads and fill slots without scanning waiting PRs\n"
+    "  queue.py maintain                settle waiting items without launching a thread\n"
     "  queue.py pass                    one pass of the machine: clear what has finished, free the slot of a thread\n"
     "                                   that died, and launch a thread for each ready item, up to the cap\n"
     "  queue.py add <id> [--priority N] [--preapproved]\n"
@@ -783,12 +785,19 @@ def launch(pol, up):
     return got["threadId"], seen["thread"]["worktreePath"] if isinstance(seen, dict) else None
 
 
-def step(pol):
+def step(pol, *, include_waiting=True, admit=None):
     def intend(q):
         was = json.dumps(q, sort_keys=True)
-        unresume(q)
-        cleared, kept = settle(pol, q)
-        up, waiting, skipped, listed_ids = first(pol, q)
+        if not include_waiting and admit is not None and not admit(len(q["running"])):
+            return dict(launched=None, waiting="admission paused", cleared=[], kept=[], skipped={}), False
+        resumed = unresume(q)
+        cleared, kept = settle(pol, q, None if include_waiting else resumed)
+        running = len(q["running"])
+        up, waiting, skipped, listed_ids = None, "admission paused", {}, None
+        if not include_waiting or admit is None or admit(running):
+            up, waiting, skipped, listed_ids = first(pol, q)
+            if up and admit is not None and not admit(running):
+                up, waiting = None, "admission paused"
         gone = [d for d in q["done"] if listed_ids is not None and d not in listed_ids]
         q["done"] = [d for d in q["done"] if d not in gone]
         if up:
@@ -856,7 +865,7 @@ def reconcile(pol):
     return locked(pol, go)
 
 
-def run_pass(pol):
+def run_pass(pol, *, pickup_only=False, admit=None):
     os.makedirs(root(pol), exist_ok=True)
     with open(os.path.join(root(pol), "pass.lock"), "w") as lock:
         try:
@@ -870,9 +879,9 @@ def run_pass(pol):
             except Refused:
                 pass
         while True:
-            got = step(pol)
+            got = step(pol, include_waiting=not pickup_only and not out["launched"], admit=admit)
             out["cleared"] += got["cleared"]
-            out["kept"] = got["kept"]
+            out["kept"] += got["kept"]
             if not got["launched"]:
                 return dict(out, waiting=got["waiting"], skipped=got["skipped"])
             out["launched"].append(got["launched"])
@@ -1433,7 +1442,7 @@ def outcome(pol, q, key, merge=False, died=False):
             if not why:
                 live, why = pr_view(pol, it["pr"]), "the pass merged it, and GitHub still shows it open"
         if live and live["state"] == "OPEN":
-            need = needs(pol, it, v, live) if merge and not it.get("queued") else []
+            need = needs(pol, it, v, live) if (merge or it.get("resumed")) and not it.get("queued") else []
             if need and terminal_status(pol, it) and not shared(pol, q, it):
                 return resume(pol, q, key, it, live, need)
             return wait_open(f"PR {it['pr']} is in the merge queue at head {it['queued']}" if it.get("queued") else
@@ -1516,6 +1525,7 @@ def release(pol, ident=None, hook=False, died=False):
 
 
 def unresume(q):
+    resumed = []
     for key, row in sorted(q["tasks"].items()):
         if row.get("pr") and key not in q["running"]:
             q["waiting"][key] = {**{k: row[k] for k in ("kind", "n", "pr", "preapproved", "title", "priority", "at")}, "readonly": False,
@@ -1523,12 +1533,33 @@ def unresume(q):
                                  **{k: row[k] for k in ("dropped", "seen", "queued", "requeued", "kept") if k in row},
                                  **({"task": row} if row["kind"] == "task" else {})}
             del q["tasks"][key]
+            resumed.append(key)
+    return resumed
 
 
-def settle(pol, q):
+def maintain(pol):
+    keys = locked(pol, lambda q: (sorted(q["waiting"]), False))
+    result = {"cleared": [], "kept": []}
+
+    def check(q, key):
+        if key not in q["waiting"]:
+            return None, False
+        was = json.dumps(q, sort_keys=True)
+        row = outcome(pol, q, key, merge=True)
+        return row, was != json.dumps(q, sort_keys=True)
+
+    for key in keys:
+        row = locked(pol, lambda q, key=key: check(q, key))
+        if row:
+            state, why = row
+            result["kept" if state == "waiting" else "cleared"].append({"id": key, "why": why})
+    return result
+
+
+def settle(pol, q, resumed=None):
     cleared, kept = [], []
-    for key in sorted(q["waiting"]):
-        state, why = outcome(pol, q, key, merge=True)
+    for key in sorted(q["waiting"]) if resumed is None else resumed:
+        state, why = outcome(pol, q, key, merge=resumed is None)
         (kept if state == "waiting" else cleared).append({"id": key, "why": why})
     return cleared, kept
 
@@ -1783,8 +1814,10 @@ def queue_command(pol, argv, stdin):
         prio = not rest or (len(rest) == 2 and rest[0] == "--priority" and re.fullmatch(r"-?\d+", rest[1]))
         if argv[2:].count("--preapproved") <= 1 and prio:
             return add(pol, argv[1], stdin.read(), int(rest[1]) if rest else 0, "--preapproved" in argv)
-    if argv == ["pass"]:
-        return run_pass(pol)
+    if argv == ["maintain"]:
+        return maintain(pol)
+    if argv in (["pass"], ["pickup"]):
+        return run_pass(pol, pickup_only=argv == ["pickup"])
     if len(argv) == 2 and argv[0] == "approve":
         return approve(pol, argv[1])
     if len(argv) == 5 and argv[0] == "verified" and argv[2].isdigit() and re.fullmatch(SHA, argv[3]) and argv[4] in ("auto", "review", "fail"):

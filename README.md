@@ -54,6 +54,17 @@ An invariant names a value by its key in braces (`{merge.repo}`) and `queue.py` 
 4. `<root>` holds the machine's state for that repo: `queue.json`, and `events.log`, where the patent hold notes each push it kept local and the queue writes one line per ended item (`<ts> ended <id> pr=<n> head=<sha> verdict=<auto|review|fail|-> <why>`, with the verdict only when it names that head). It is made on first use.
 5. Add the clone to T3 Code as a project, and set `run.t3` to its command. Then schedule the pass every few minutes with cron or launchd, with `ZSTACK_CONFIG` in its environment: `<zstack>/queue.py update && <zstack>/queue.py pass`. It prints what it released, launched and cleared as JSON, and exits 1 with the reason when it could not run. A machine with several repos runs one pass per repo, each with its `ZSTACK_REPO`.
 
+## Independent pickup and maintenance
+
+For queues with many waiting PRs, schedule these commands independently instead of scheduling the combined pass.
+
+- `queue.py pickup` reconciles running threads and fills available slots. It rechecks PRs that maintenance returned to tasks before reserving them. It skips the waiting list.
+- `queue.py maintain` checks waiting items, releasing the queue lock between items. It can merge verified heads or return work to tasks. It never launches a thread. Schedule one maintenance worker per repo even when pickup is paused.
+
+The combined `queue.py pass` scans the waiting list once before filling slots. Run `queue.py update` on its own schedule to keep plugin updates off the pickup path.
+
+A host can call `run_pass(policy, pickup_only=True, admit=callback)`. The callback takes the number of running reservations in this repository and returns whether another may start. The queue checks before selection and again before recording a reservation. The host owns cross-repository capacity and serializes its pickup calls. The configured thread cap and disk floor still apply.
+
 ## what a coding thread gets
 
 - **`onigiri-mode`**: the one skill it reads. The hard rule (one thread, one task), the working choices this stack makes, the delegates and when to use each, autonomy, and the pull-requests playbook.

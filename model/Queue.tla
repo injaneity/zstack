@@ -154,9 +154,12 @@ Shrink(m, i) == m \in full /\ q[m][i] = "waiting" /\ i \in pr /\ i \notin merged
 Prune(m) == m \in full /\ full' = full \ {m} /\ UNCHANGED <<q, held, pre, unread, up, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
 Mend(i) == i \in unread /\ unread' = unread \ {i} /\ UNCHANGED <<q, held, pre, up, full, pr, status, stale, merged, inq, drops, badMerge, okAtMerge, history>>
 
+PickupReady(m) == Busy(m) < Cap /\ m \notin full /\ (\E j \in Items : Ready(m, j))
+Maintain(m, i) == PassMerge(m, i) \/ Dequeue(m, i) \/ Observe(m, i) \/ Settle(m, i)
+
 Next ==
   \/ \E m \in Machines, i \in Items :
-       Launch(m, i) \/ Relaunch(m, i) \/ Push(m, i) \/ ThreadMerge(m, i) \/ PassMerge(m, i) \/ Dequeue(m, i) \/ Observe(m, i) \/ TurnEnd(m, i) \/ Freed(m, i) \/ Die(m, i) \/ Idle(m, i) \/ IdleEnds(m, i) \/ Rerun(m, i) \/ Abort(m, i) \/ Settle(m, i)
+       Launch(m, i) \/ Relaunch(m, i) \/ Push(m, i) \/ ThreadMerge(m, i) \/ Maintain(m, i) \/ TurnEnd(m, i) \/ Freed(m, i) \/ Die(m, i) \/ Idle(m, i) \/ IdleEnds(m, i) \/ Rerun(m, i) \/ Abort(m, i)
        \/ Shrink(m, i) \/ Resume(m, i) \/ Unresume(m, i) \/ Unblock(m, i)
        \/ Verdict(m, i, "auto") \/ Verdict(m, i, "review") \/ Verdict(m, i, "none")
   \/ \E i \in Items : HumanMerge(i) \/ Hold(i) \/ Unhold(i) \/ Approve(i) \/ Garble(i) \/ Mend(i) \/ Break(i) \/ Redden(i) \/ Started(i) \/ Lost(i)
