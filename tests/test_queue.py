@@ -1401,7 +1401,6 @@ class Release(Case):
             with self.assertRaisesRegex(queue.Unfinished, r"cannot be told \(gh down\), so your turn is not over"):
                 queue.release(self.pol, hook=True)
             self.assertEqual(queue.release(self.pol)["state"], "waiting")
-        # The failed lookup can requeue d ahead of later tasks across a second boundary.
         self.run_("b", thread="t-b", priority=1)
         self.pr_open(41)
         self.forge.prs[41]["state"] = "CLOSED"
