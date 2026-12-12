@@ -1742,8 +1742,12 @@ class Release(Case):
         self.assertEqual(git("status", "--porcelain", cwd=tree), "")
         self.assertEqual(git("branch", "--show-current", cwd=tree), "topic")
         self.assertEqual((clone / "src/code").read_text(), "source")
-        with patch.object(queue, "git_dirs", side_effect=[(str(tree), "repo"), (str(clone), "repo")]):
+        before = os.getcwd()
+        try:
+            os.chdir(tree)
             self.assertIn("restored", queue.warm(self.pol)[0])
+        finally:
+            os.chdir(before)
         self.assertEqual(code.read_text(), "source")
 
     def test_a_worktree_stays_while_its_pr_is_open_and_goes_once_nothing_in_it_is_unpushed(self):
