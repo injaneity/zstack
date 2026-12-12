@@ -1138,8 +1138,9 @@ class Release(Case):
                 raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
             return run(cmd, **kwargs)
 
-        with patch.object(subprocess, "run", timeout):
+        with patch.object(subprocess, "run", timeout), patch("sys.stderr", io.StringIO()) as err:
             got = queue.run_pass(self.pol)
+        self.assertIn(f"cleanup timed out for {tree}", err.getvalue())
         self.assertEqual(len(attempts), 1)
         self.assertEqual(got["cleared"], [{"id": "b", "why": "PR 41 merged"}])
         self.assertEqual([x["id"] for x in got["launched"]], ["c"])

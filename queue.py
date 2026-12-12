@@ -1079,6 +1079,14 @@ def shrink(pol, q, it, live):
 
 def tidy(pol, it, whole):
     try:
+        return clean_tree(pol, it, whole)
+    except subprocess.TimeoutExpired as e:
+        print(f"zstack: cleanup timed out for {it['worktree']}: {e}", file=sys.stderr)
+        return False
+
+
+def clean_tree(pol, it, whole):
+    try:
         clone, path = listed(pol, it["worktree"]) if it["worktree"] else (None, None)
     except Refused:
         return not whole
