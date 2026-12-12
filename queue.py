@@ -1377,7 +1377,7 @@ def complete(pol, ident):
     return locked(pol, go)
 
 
-def outcome(pol, q, key, merge=False, died=False):
+def outcome(pol, q, key, merge=False, died=False, recheck=False):
     ran = key in q["running"]
     it = q["running"].pop(key, None) or q["waiting"].pop(key)
     tracked = it["pr"]
@@ -1429,7 +1429,7 @@ def outcome(pol, q, key, merge=False, died=False):
         if live and live["state"] == "OPEN":
             it.pop("refused", None)
         was = standing(it)
-        said = in_queue(pol, key, it, live) if merge and live and live["state"] == "OPEN" else None
+        said = in_queue(pol, key, it, live) if (merge or recheck) and live and live["state"] == "OPEN" else None
         if said:
             v = q["verdicts"].get(str(it["pr"]))
             need = needs(pol, it, v, live) if standing(it)[1] and standing(it) != was else []
@@ -1442,7 +1442,7 @@ def outcome(pol, q, key, merge=False, died=False):
             if not why:
                 live, why = pr_view(pol, it["pr"]), "the pass merged it, and GitHub still shows it open"
         if live and live["state"] == "OPEN":
-            need = needs(pol, it, v, live) if (merge or it.get("resumed")) and not it.get("queued") else []
+            need = needs(pol, it, v, live) if (merge or recheck) and not it.get("queued") else []
             if need and terminal_status(pol, it) and not shared(pol, q, it):
                 return resume(pol, q, key, it, live, need)
             return wait_open(f"PR {it['pr']} is in the merge queue at head {it['queued']}" if it.get("queued") else
@@ -1559,7 +1559,7 @@ def maintain(pol):
 def settle(pol, q, resumed=None):
     cleared, kept = [], []
     for key in sorted(q["waiting"]) if resumed is None else resumed:
-        state, why = outcome(pol, q, key, merge=resumed is None)
+        state, why = outcome(pol, q, key, merge=resumed is None, recheck=resumed is not None)
         (kept if state == "waiting" else cleared).append({"id": key, "why": why})
     return cleared, kept
 

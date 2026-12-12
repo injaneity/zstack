@@ -539,6 +539,18 @@ class Approve(Case):
         self.assertEqual(queue.run_pass(self.pol, pickup_only=True)["launched"], [])
         self.assertIn("a", self.file()["waiting"])
 
+    def test_pickup_leaves_resumed_prs_in_the_merge_queue_or_with_unreadable_queue_state(self):
+        self.waiting("queued", pr=40, said="fail")
+        self.waiting("unread", pr=41, said="fail")
+        self.status = {"t-queued": "completed", "t-unread": "completed"}
+        queue.maintain(self.pol)
+        self.assertEqual(sorted(self.file()["tasks"]), ["queued", "unread"])
+        self.forge.prs[40]["inq"], self.forge.prs[41]["inq"] = True, "down"
+        got = queue.run_pass(self.pol, pickup_only=True)
+        self.assertEqual(got["launched"], [])
+        self.assertEqual(sorted(self.file()["waiting"]), ["queued", "unread"])
+        self.assertEqual(self.file()["waiting"]["queued"]["queued"], H1)
+
     def test_pass_checks_a_waiting_pr_once_while_filling_multiple_slots(self):
         self.waiting("a")
         self.add("b")
