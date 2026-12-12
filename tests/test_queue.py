@@ -527,6 +527,15 @@ class Approve(Case):
         for text in routes.values():
             self.assertIn(text, brief)
 
+    def test_os_full_default_queue_leaves_remote_slots_for_targeted_tasks(self):
+        self.pol["host"].update(routes={"macos": "ssh"}, allow_auto=False)
+        queue.add(self.pol, "ordinary", "test", 10)
+        queue.add(self.pol, "remote", "test", 1, target="macos")
+        self.assertEqual(queue.step(self.pol)["launched"]["id"], "remote")
+        self.assertIsNone(queue.step(self.pol)["launched"])
+        self.pol["host"]["allow_auto"] = True
+        self.assertEqual(queue.step(self.pol)["launched"]["id"], "ordinary")
+
     def test_os_labels_and_single_guest(self):
         self.pol["host"].update(routes={"windows": "guest", "macos": "ssh"}, exclusive=["windows"])
         self.cands = [cand(1, labels=["macOS", "Windows", "bug"]), cand(2, labels=["windows"])]
