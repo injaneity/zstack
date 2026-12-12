@@ -15,10 +15,12 @@ def scope(group, root):
         for name in ("memory.high", "memory.max"):
             limit = path / name
             if limit.exists() and (value := limit.read_text().strip()) != "max":
-                available = min(available, int(value) - int((path / "memory.current").read_text()))
+                stats = dict(line.split() for line in (path / "memory.stat").read_text().splitlines())
+                clean = int(stats["inactive_file"]) - int(stats.get("file_dirty", 0)) - int(stats.get("file_writeback", 0))
+                available = min(available, int(value) - int((path / "memory.current").read_text()) + max(0, clean))
     if available <= 0:
         sys.exit("No memory left under the current cgroup limit for the queue model")
-    return ["systemd-run", "--user", "--scope", "--unit=zstack-queue-model", *([f"--slice={parent}"] if parent else []),
+    return ["systemd-run", "--user", "--scope", "--collect", "--unit=zstack-queue-model", *([f"--slice={parent}"] if parent else []),
             "-p", f"MemoryMax={available // 2}", "-p", "MemorySwapMax=0", "-p", "CPUQuota=200%"]
 
 
