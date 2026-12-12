@@ -1348,6 +1348,16 @@ class Release(Case):
             got = queue.run_pass(self.pol)
             self.assertEqual(sorted(x["id"] for x in got["launched"]), ["hook", "pass"])
 
+    def test_a_new_completion_after_an_idle_failure_supersedes_the_failed_turn(self):
+        self.run_("a")
+        self.updated["t-a"] = "2000-01-01T00:00:00.000Z"
+        with self.trees(), patch.dict(os.environ, {queue.THREAD_VAR: "t-a"}):
+            queue.run_pass(self.pol)
+            queue.release(self.pol, died=True)
+            queue.complete(self.pol, "a")
+            self.status["t-a"] = "completed"
+            self.assertEqual(queue.run_pass(self.pol)["launched"], [])
+
     def test_after_idle_the_turn_end_hook_still_requires_a_current_verdict(self):
         self.run_("a")
         self.updated["t-a"] = "2000-01-01T00:00:00.000Z"
