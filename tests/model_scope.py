@@ -35,7 +35,8 @@ if __name__ == "__main__":
     os.set_inheritable(lock.fileno(), True)
     root = Path("/sys/fs/cgroup")
     args = sys.argv[1:]
-    if (root / "cgroup.controllers").exists() and (Path(os.environ.get("XDG_RUNTIME_DIR", "/nonexistent")) / "systemd/private").is_socket():
+    manager = Path(os.environ.get("XDG_RUNTIME_DIR", "/nonexistent")) / "systemd/private"
+    if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" and (root / "cgroup.controllers").exists() and manager.is_socket():
         group = next(line[3:] for line in Path("/proc/self/cgroup").read_text().splitlines() if line.startswith("0::"))
         os.environ["ZSTACK_MODEL_SERIAL"] = "1"
         args = scope(root / group.lstrip("/"), root) + args
