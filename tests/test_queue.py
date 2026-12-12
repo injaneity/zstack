@@ -1691,6 +1691,73 @@ class Release(Case):
         self.assertEqual(queue.step(self.pol)["cleared"], [{"id": "a", "why": "nothing to merge"}])
         self.assertEqual((self.file()["waiting"], len(self.wakes)), ({}, 1))
 
+    def test_disk_pressure_shrinks_only_an_ended_clean_checkout_and_warm_restores_it(self):
+        def git(*args, cwd):
+            return subprocess.check_output(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, text=True).strip()
+        clone, tree = self.root / "clone", self.root / "tree"
+        git("init", "-q", str(clone), cwd=self.root)
+        (clone / "src").mkdir()
+        (clone / "src/code").write_text("source")
+        (clone / ".gitignore").write_text("output/\n")
+        (clone / "AGENTS.md").write_text("instructions")
+        git("add", ".", cwd=clone)
+        git("commit", "-qm", "one", cwd=clone)
+        head = git("rev-parse", "HEAD", cwd=clone)
+        git("update-ref", "refs/remotes/origin/topic", head, cwd=clone)
+        git("worktree", "add", "-qb", "topic", str(tree), cwd=clone)
+        self.pol["host"]["clone"] = str(clone)
+        self.run_("a", worktree=str(tree))
+        self.forge.prs[40] = {"head": head, "branch": "topic", "draft": True}
+        self.shown["t-a"] = {"worktreePath": str(tree)}
+        queue.release(self.pol, "a")
+        code = tree / "src/code"
+        self.status["t-a"] = "completed"
+        queue.step(self.pol)
+        self.assertTrue(code.exists())
+        self.free[str(tree)] = 1
+        for status in ("running", "gone"):
+            self.status["t-a"] = status
+            queue.step(self.pol)
+            self.assertTrue(code.exists())
+        self.status["t-a"] = "completed"
+        (tree / "output").mkdir()
+        saved = tree / "output/local"
+        saved.write_text("keep")
+        queue.step(self.pol)
+        self.assertEqual(saved.read_text(), "keep")
+        saved.unlink()
+        code.write_text("edit")
+        queue.step(self.pol)
+        self.assertEqual(code.read_text(), "edit")
+        code.write_text("source")
+        git("worktree", "lock", str(tree), cwd=clone)
+        queue.step(self.pol)
+        self.assertTrue(code.exists())
+        git("worktree", "unlock", str(tree), cwd=clone)
+        for extra in ({"pendingBackgroundTasks": ["build"]}, {"worktreePath": str(clone)}):
+            with patch.dict(self.shown["t-a"], extra):
+                queue.step(self.pol)
+                self.assertTrue(code.exists())
+        git("update-ref", "-d", "refs/remotes/origin/topic", cwd=clone)
+        queue.step(self.pol)
+        self.assertTrue(code.exists())
+        git("update-ref", "refs/remotes/origin/topic", head, cwd=clone)
+        self.add("b")
+        with patch.object(queue, "disk_free", lambda path: 1 if code.exists() else 2**50):
+            self.assertEqual(queue.step(self.pol)["launched"]["id"], "b")
+        self.assertFalse(code.exists())
+        self.assertTrue((tree / "AGENTS.md").exists())
+        self.assertEqual(git("status", "--porcelain", cwd=tree), "")
+        self.assertEqual(git("branch", "--show-current", cwd=tree), "topic")
+        self.assertEqual((clone / "src/code").read_text(), "source")
+        before = os.getcwd()
+        try:
+            os.chdir(tree)
+            self.assertIn("restored", queue.warm(self.pol)[0])
+        finally:
+            os.chdir(before)
+        self.assertEqual(code.read_text(), "source")
+
     def test_a_worktree_stays_while_its_pr_is_open_and_goes_once_nothing_in_it_is_unpushed(self):
         def git(*a, cwd):
             subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=cwd, check=True, capture_output=True)

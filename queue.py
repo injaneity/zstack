@@ -427,10 +427,11 @@ def share(src, dst):
 
 
 def git_dirs(where):
-    cmd = ["git", "-C", where, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"]
+    cmd = ["git", "-C", where, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir",
+           "--git-path", "info/sparse-checkout"]
     p = subprocess.run(cmd, capture_output=True, text=True)
     at = [os.path.realpath(x) for x in p.stdout.splitlines()]
-    return at if p.returncode == 0 and len(at) == 2 else (None, None)
+    return at if p.returncode == 0 and len(at) == 3 else (None, None, None)
 
 
 def points_back(src):
@@ -442,9 +443,10 @@ def warm(pol):
     def paths(where, *args, stdin=None):
         p = subprocess.run(["git", "-C", where, *args], capture_output=True, input=stdin)
         return [os.fsdecode(x).rstrip("/") for x in p.stdout.split(b"\0") if x]
-    (top, common), (clone, its) = git_dirs("."), git_dirs(os.path.expanduser(pol["host"]["clone"]))
+    (top, common, sparse), (clone, its, _) = git_dirs("."), git_dirs(os.path.expanduser(pol["host"]["clone"]))
     if not top or top == clone or common != its:
         return []
+    restored = restore(top, sparse)
     there = paths(clone, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
     wanted = [x for x in sorted(there) if not os.path.lexists(os.path.join(top, x))]
     asked = b"\0".join(os.fsencode(x + "/" * os.path.isdir(os.path.join(clone, x))) for x in wanted)
@@ -466,7 +468,7 @@ def warm(pol):
             said.append(f"{name} is not shared from the clone: {e}")
     rest = f"`git -C {shlex.quote(top)} ls-files -oi --exclude-standard --directory`"
     more = f" and {len(shared) - 20} more, which {rest} lists" if len(shared) > 20 else ""
-    return [f"shared from the clone copy-on-write, as they were there: {', '.join(shared[:20])}{more}"] * bool(shared) + said
+    return restored + [f"shared from the clone copy-on-write, as they were there: {', '.join(shared[:20])}{more}"] * bool(shared) + said
 
 
 def sha():
@@ -1018,6 +1020,63 @@ def listed(pol, path):
     return (clone, path) if path != clone and f"worktree {path}" in out.splitlines() else (clone, None)
 
 
+SPARSE = ("# zstack parked", "/AGENTS.md", "/CLAUDE.md", "/README.md", "/.gitignore")
+
+
+def restore(top, sparse):
+    try:
+        with open(sparse, "rb") as patterns:
+            if patterns.read() != ("\n".join(SPARSE) + "\n").encode():
+                return []
+    except OSError:
+        return []
+    if git("-C", top, "config", "--bool", "core.sparseCheckout") != (0, "true\n"):
+        return []
+    if git("-C", top, "sparse-checkout", "disable")[0]:
+        raise Refused("could not restore the checkout. Check disk space and run git sparse-checkout disable")
+    return ["restored the full checkout after the queue freed disk space"]
+
+
+def shrink(pol, q, it, live):
+    path = it["worktree"]
+    if not path or not it["thread"] or it.get("idle") or it.get("refused"):
+        return
+    free = disk_free(path)
+    if free is None or free >= pol["run"]["disk_floor_gb"] * 2**30:
+        return
+    path = os.path.realpath(path)
+    if not listed(pol, path)[1]:
+        return
+    for part in ("running", "waiting", "tasks"):
+        for row in q[part].values():
+            if any(p and os.path.realpath(p) == path for p in [row.get("worktree"), *row.get("kept", [])]):
+                return
+    rc, dirs = git("-C", path, "rev-parse", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir")
+    if rc or len(dirs.splitlines()) != 2:
+        return
+    admin, common = dirs.splitlines()
+    if os.path.dirname(admin) != os.path.join(common, "worktrees"):
+        return
+    if any(os.path.lexists(os.path.join(admin, name)) for name in ("locked", "index.lock", "MERGE_HEAD", "rebase-apply", "rebase-merge")):
+        return
+    if git("-C", path, "config", "--bool", "core.sparseCheckout") not in ((1, ""), (0, "false\n")):
+        return
+    if git("-C", path, "rev-parse", "HEAD") != (0, live["headRefOid"] + "\n"):
+        return
+    if git("-C", path, "rev-list", "-1", "HEAD", "--not", "--remotes") != (0, ""):
+        return
+    if git("-C", path, "status", "--porcelain", "--ignored", "--untracked-files=normal", "--ignore-submodules=none") != (0, ""):
+        return
+    seen = t3(pol, "show", it["thread"], "--messages", "0")
+    thread = seen.get("thread") if isinstance(seen, dict) else None
+    if not thread or thread.get("status") not in DEAD or thread.get("worktreePath") != path:
+        return
+    if thread.get("pendingBackgroundTasks") or thread.get("blockedOnThreadWait") or thread.get("pendingRequestCount"):
+        return
+    if not git("-C", path, "sparse-checkout", "set", "--no-cone", *SPARSE)[0]:
+        print(f"zstack: shrank {path} below run.disk_floor_gb. Restore with git -C {shlex.quote(path)} sparse-checkout disable", file=sys.stderr)
+
+
 def tidy(pol, it, whole):
     try:
         clone, path = listed(pol, it["worktree"]) if it["worktree"] else (None, None)
@@ -1326,6 +1385,13 @@ def outcome(pol, q, key, merge=False, died=False):
         q["waiting"][key] = {**it, "died": True} if died else it
         return "waiting", f"{why}; {idle}" if idle and why != idle else why
 
+    def wait_open(why):
+        if ran and not idle:
+            tidy(pol, it, False)
+        elif merge and not idle:
+            shrink(pol, q, it, live)
+        return wait(why)
+
     def note():
         known = "refused" not in it and it.get("logged") and (it["worktree"] or it["thread"])
         stopped = (pushes(pol, it, refused=True) or []) if known and hooked(pol) else []
@@ -1360,9 +1426,7 @@ def outcome(pol, q, key, merge=False, died=False):
             need = needs(pol, it, v, live) if standing(it)[1] and standing(it) != was else []
             if need and terminal_status(pol, it) and not shared(pol, q, it):
                 return resume(pol, q, key, it, live, need)
-            if not idle:
-                tidy(pol, it, False)
-            return wait(said)
+            return wait_open(said)
         if live and live["state"] == "OPEN":
             v = q["verdicts"].get(str(it["pr"]))
             why = approved_merge(pol, it, v, live) if merge else blocked(pol, it, v, live) or "its thread did not merge it"
@@ -1372,10 +1436,8 @@ def outcome(pol, q, key, merge=False, died=False):
             need = needs(pol, it, v, live) if merge and not it.get("queued") else []
             if need and terminal_status(pol, it) and not shared(pol, q, it):
                 return resume(pol, q, key, it, live, need)
-            if not idle:
-                tidy(pol, it, False)
-            return wait(f"PR {it['pr']} is in the merge queue at head {it['queued']}" if it.get("queued") else
-                        f"PR {it['pr']} waits for the owner: {why}")
+            return wait_open(f"PR {it['pr']} is in the merge queue at head {it['queued']}" if it.get("queued") else
+                             f"PR {it['pr']} waits for the owner: {why}")
     except Refused as e:
         if not it["pr"] and not idle:
             note()

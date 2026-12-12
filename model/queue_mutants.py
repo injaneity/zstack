@@ -10,7 +10,7 @@ ONE_MACHINE = ('  Retries = {}\n  Machines = {"mac", "linux"}\n', '  Retries = {
 RESUMES = ('  Retries = {}\n  Machines = {"mac", "linux"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n  Fills = {}\n',
            '  Retries = {"i1"}\n  Machines = {"mac"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {"i1", "i2", "i3"}\n  Fills = {"mac"}\n')
 IDLES = ('  Machines = {"mac", "linux"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n  Fills = {}\n  Idles = {}\n',
-         '  Machines = {"mac"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n  Fills = {}\n  Idles = {"i1"}\n')
+         '  Machines = {"mac"}\n  Garbles = {}\n  NoTree = {"i3"}\n  Resumes = {}\n  Fills = {"mac"}\n  Idles = {"i1"}\n')
 HERE = os.path.dirname(os.path.abspath(__file__))
 M = [
     (
@@ -321,6 +321,13 @@ M = [
         "an item freed as idle waits for good after its old thread ends",
         [("Rerun(m, i) == IdleOver(m, i) /\\", "Rerun(m, i) == FALSE /\\ IdleOver(m, i) /\\")],
         LIVE,
+        IDLES,
+    ),
+    (
+        "park-live-worktree",
+        "a low disk makes the pass shrink an idle thread's checkout while it can still run",
+        [("/\\ i \\notin idle /\\ i \\notin thread\n  /\\ full'", "/\\ full'")],
+        "ALiveThreadKeepsItsTree",
         IDLES,
     ),
     (

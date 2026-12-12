@@ -72,6 +72,12 @@ class Warm(unittest.TestCase):
         self.assertEqual((self.clone / "web" / "dist" / "index.js").read_text(), "web/dist")
         self.assertEqual(subprocess.run(["git", "status", "--porcelain"], cwd=self.tree, capture_output=True, text=True).stdout, "")
 
+    def test_warm_preserves_a_persons_sparse_checkout(self):
+        self.git("sparse-checkout", "set", "--no-cone", "/.gitignore", cwd=self.tree)
+        self.warm(self.tree)
+        self.assertFalse((self.tree / "web/app.js").exists())
+        self.assertTrue((self.clone / "web/app.js").exists())
+
     def test_nothing_is_shared_into_the_clone_itself_or_another_repo(self):
         other = self.root / "other"
         self.git("init", "-q", str(other), cwd=self.root)
