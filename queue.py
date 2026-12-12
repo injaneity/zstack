@@ -789,7 +789,7 @@ def step(pol, *, include_waiting=True, admit=None):
     def intend(q):
         was = json.dumps(q, sort_keys=True)
         if not include_waiting and admit is not None and not admit(len(q["running"])):
-            return dict(launched=None, waiting="admission paused", cleared=[], kept=[], skipped={}), False
+            return (None, dict(launched=None, waiting="admission paused", cleared=[], kept=[], skipped={})), False
         resumed = unresume(q)
         cleared, kept = settle(pol, q, None if include_waiting else resumed)
         running = len(q["running"])
