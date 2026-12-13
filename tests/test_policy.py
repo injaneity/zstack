@@ -58,6 +58,18 @@ class Policy(unittest.TestCase):
         self.env["ONIGIRI_ROOT"] = "/somewhere/else/"
         self.assertEqual(self.run_("get", "host.root").stdout, "/somewhere/else\n")
 
+    def test_effort_belongs_to_one_seat(self):
+        self.assertEqual(self.run_("seat", "designer:2").stdout, "codex gpt-6.1-terra\n")
+        for level in ("low", "medium", "high"):
+            self.edit('designer = [', f'designer = [\n  {{ provider = "codex", model = "example", effort = "{level}" }},')
+            self.assertEqual(self.run_("seat", "designer:1").stdout, f"codex example {level}\n")
+            targets = json.loads(self.run_("targets").stdout)
+            self.assertEqual(targets["designer:1"], {"providerInstanceId": "codex", "model": "example", "options": {"reasoningEffort": level}})
+            self.assertNotIn("options", targets["designer:2"])
+        for bad in ('"unknown"', '""', 'false', '1'):
+            self.edit('coding = {', f'coding = {{ effort = {bad},')
+            self.assertIn("models.coding must be", self.run_("check").stderr)
+
     def second_repo(self):
         other = self.pkg / "config" / "repos" / "acme" / "tool"
         other.mkdir(parents=True)
@@ -172,7 +184,7 @@ class Policy(unittest.TestCase):
             ("schema = 1\n\n# Who", "schema = 1\nslot = 3\n\n# Who", "unknown key slot"),
             ('[review]\noutside = "salvage"\n', "", "[review] is missing or empty"),
             ('verifier = { provider = "codex", model = "gpt-6.1-terra" }', 'verifier = { provider = "codex" }',
-             "models.verifier must be a {provider, model} table or a non-empty list of them"),
+             "models.verifier must be a {provider, model} table with optional effort"),
             ('verifier = { provider = "codex", model = "gpt-6.1-terra" }', "verifier = []", "models.verifier must be"),
             ('verifier = { provider = "codex", model = "gpt-6.1-terra" }',
              'verifier = { provider = "codex", model = "gpt-6.1-terra", fallback = true }', "models.verifier must be"),
