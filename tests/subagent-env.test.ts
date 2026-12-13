@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PARENT_THREAD_VAR, THREAD_VAR } from "../hooks/rules.ts";
-import { childEnv } from "../pi/subagent/env.ts";
+import { childEnv, thinkingArgs } from "../pi/subagent/env.ts";
 
 test("a child carries its own thread id and a link to its parent's, so its end releases nothing and its verdict is not the parent's", () => {
 	const env = childEnv({ [THREAD_VAR]: "t-parent", PATH: "/bin" }, 0, "/tmp/gh", "s-1-verifier-abc");
@@ -24,4 +24,14 @@ test("a child gets no forge credentials and one more level of depth", () => {
 	assert.equal(env.ANTHROPIC_API_KEY, "k");
 	assert.equal(env.GH_CONFIG_DIR, "/tmp/gh");
 	assert.equal(env.PI_SUBAGENT_DEPTH, "1");
+});
+
+test("explicit seat effort overrides inherited thinking only for the seat in use", () => {
+	const parent = { provider: "one", model: "a" };
+	const other = { provider: "two", model: "a" };
+	for (const seat of [parent, other])
+		assert.deepEqual(thinkingArgs({ ...seat, effort: "low" }, parent, "high"), ["--thinking", "low"]);
+	assert.deepEqual(thinkingArgs(parent, parent, "high"), ["--thinking", "high"]);
+	assert.deepEqual(thinkingArgs(other, parent, "high"), []);
+	assert.deepEqual(thinkingArgs(undefined, parent, "high"), []);
 });

@@ -30,7 +30,7 @@ Your model needs no instruction in how to read code, design or debug. These line
 
 ## Subagents
 
-The three delegates are the role files in the package's `agents/`. Each runs on the provider and model the machine file's `[models]` gives its name, never on a model you pick. Start one with the delegate tool your harness has: T3 Code's `delegate_task`, or pi's `subagent` tool (`pi/README.md`). The `verifier` never runs on your own model: without its seat it returns an error and nothing runs.
+The three delegates are the role files in the package's `agents/`. Each runs on the provider and model the machine file's `[models]` gives its name, never on a model you pick. For T3 Code, run `queue.py targets` and pass the full JSON object for the selected seat as `target`, including `options`. When both designers share one seat, use its target twice. Start one with the delegate tool your harness has: T3 Code's `delegate_task`, or pi's `subagent` tool (`pi/README.md`). The `verifier` never runs on your own model: without its seat it returns an error and nothing runs.
 
 | Role | Agent | Step | Only when |
 |---|---|---|---|

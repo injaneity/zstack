@@ -10,7 +10,7 @@ import type { Message } from "@earendil-works/pi-ai";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir, withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { type AgentConfig, discoverAgents } from "./agents.ts";
-import { childEnv } from "./env.ts";
+import { childEnv, type Seat, thinkingArgs } from "./env.ts";
 import { buildChildPrompt, expandRules, onSeatProblem, ruleIds } from "./prompt.ts";
 
 const PACKAGE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -19,11 +19,6 @@ const QUEUE = path.join(PACKAGE_DIR, "queue.py");
 const CHILD_SESSIONS = path.join(getAgentDir(), "sessions", "subagents");
 const rawDepth = process.env.PI_SUBAGENT_DEPTH ?? "";
 const SUBAGENT_DEPTH = rawDepth === "" ? 0 : /^\d+$/.test(rawDepth) ? Number(rawDepth) : 1;
-
-interface Seat {
-	provider: string;
-	model: string;
-}
 
 function seatFor(agent: string, variant: number | undefined): { seat?: Seat; label: string; error?: string } {
 	let roles: Record<string, unknown>;
@@ -171,8 +166,7 @@ async function runSingleAgent(
 		args.push("--model", agent.model);
 		model = agent.model;
 	}
-	const parentModel = seat && launch.parent && seat.provider === launch.parent.provider && seat.model === launch.parent.model;
-	if (parentModel && launch.thinkingLevel) args.push("--thinking", launch.thinkingLevel);
+	args.push(...thinkingArgs(seat, launch.parent, launch.thinkingLevel));
 	if (agent.tools && agent.tools.length > 0) args.push("--tools", agent.tools.join(","));
 
 	let tmpPromptDir: string | null = null;

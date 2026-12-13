@@ -16,3 +16,15 @@ export function childEnv(parentEnv: NodeJS.ProcessEnv, depth: number, ghConfigDi
 	env[THREAD_VAR] = `subagent:${sessionId}`;
 	return { ...env, GH_CONFIG_DIR: ghConfigDir, GIT_TERMINAL_PROMPT: "0", PI_SUBAGENT_DEPTH: String(depth + 1) };
 }
+
+export interface Seat {
+	provider: string;
+	model: string;
+	effort?: string;
+}
+
+export function thinkingArgs(seat?: Seat, parent?: Seat, inherited?: string): string[] {
+	const same = seat && parent && seat.provider === parent.provider && seat.model === parent.model;
+	const level = seat?.effort ?? (same ? inherited : undefined);
+	return level ? ["--thinking", level] : [];
+}
