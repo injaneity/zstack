@@ -49,7 +49,8 @@ USAGE = (
     "  queue.py list                    what this machine holds: running, waiting, tasks, verdicts, done\n"
     "The config:\n"
     "  queue.py check                   parse and validate the machine file, each repo it works on and the invariants\n"
-    '  queue.py seat <role>[:<n>]       "<provider> <model>" for a role from [models]; a role with several seats needs :<n>\n'
+    '  queue.py seat <role>[:<n>]       "<provider> <model> [effort]" for a role from [models]; a role with several seats needs :<n>\n'
+    "  queue.py targets                 T3 delegate targets by seat as JSON\n"
     "  queue.py seats                   every role and seat\n"
     "  queue.py get <key>               one config value by dotted key (`merge.repo`): a string or number as is, else JSON\n"
     "  queue.py dump                    the merged config as JSON\n"
@@ -94,7 +95,9 @@ def pos_int(v):
 
 
 def seat(v):
-    return isinstance(v, dict) and set(v) == {"provider", "model"} and all(isinstance(x, str) and x.strip() for x in v.values())
+    return (isinstance(v, dict) and set(v) - {"effort"} == {"provider", "model"}
+            and all(isinstance(x, str) and x.strip() for x in v.values())
+            and ("effort" not in v or v["effort"] in ("low", "medium", "high")))
 
 
 def names(v):
@@ -118,7 +121,7 @@ def line_with(key):
 
 
 START_SECONDS = 120
-SEAT = (seats, "a {provider, model} table or a non-empty list of them")
+SEAT = (seats, "a {provider, model} table with optional effort (low, medium, high) or a non-empty list of them")
 PATHISH = (lambda v: text(v) and v.startswith(("/", "~/")), "a path from / or ~/")
 MACHINE = {
     "models": {role: SEAT for role in ("coding", "explorer", "designer", "verifier")},
@@ -375,14 +378,24 @@ def seats_of(data):
     return out
 
 
-def model_for(want, data=None):
+def seat_for(want, data=None):
     found = seats_of(data or load())
     race = [k for k in found if k.startswith(want + ":")]
     if want not in found and race:
         raise Refused(f"{want} has {len(race)} seats, one per side of a race; pass one of {', '.join(race)}. A race runs every seat.")
     if want not in found:
         raise Refused(f"no role {want!r} in {machine_file()} (roles: {', '.join(found)})")
-    return found[want]["provider"], found[want]["model"]
+    return found[want]
+
+
+def t3_target(s):
+    target = {"providerInstanceId": s["provider"], "model": s["model"]}
+    if "effort" in s:
+        option = {"codex": "reasoningEffort", "claudeAgent": "effort", "pi": "thinking"}.get(s["provider"])
+        if not option:
+            raise Refused(f"unknown T3 effort option for provider {s['provider']!r}")
+        target["options"] = {option: s["effort"]}
+    return target
 
 
 def config_command(argv):
@@ -402,7 +415,10 @@ def config_command(argv):
     if argv == ["dump"]:
         return print(json.dumps(load())) or 0
     if len(argv) == 2 and argv[0] == "seat":
-        return print(*model_for(argv[1])) or 0
+        s = seat_for(argv[1])
+        return print(*(s[k] for k in ("provider", "model", "effort") if k in s)) or 0
+    if argv == ["targets"]:
+        return print(json.dumps({k: t3_target(s) for k, s in seats_of(load()).items()})) or 0
     if argv == ["seats"]:
         return print("\n".join(seats_of(load()))) or 0
     if len(argv) == 2 and argv[0] == "get":
@@ -837,8 +853,10 @@ def launch(pol, up):
     rc, base = (0, up["base"]) if up.get("base") else git("-C", clone, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
     if rc:
         raise Refused(f"{clone} has no origin/HEAD, so its default branch is unknown: run `git remote set-head origin --auto` there")
-    provider, model = model_for("coding", pol)
-    got = t3(pol, "start", clone, "-", "--title", up["id"], "--provider", provider, "--model", model, "--worktree", base.strip(),
+    target = t3_target(seat_for("coding", pol))
+    options = [arg for k, v in target.get("options", {}).items() for arg in ("--option", f"{k}={v}")]
+    got = t3(pol, "start", clone, "-", "--title", up["id"], "--provider", target["providerInstanceId"], "--model", target["model"],
+             *options, "--worktree", base.strip(),
              stdin=brief(pol, up))
     if not isinstance(got, dict):
         raise Refused(f"no thread started for {up['id']}: {got}")

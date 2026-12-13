@@ -70,7 +70,25 @@ const host: Host = { gate, labels, readonly, repoAt: originRepo, readText, get g
 
 const ROLES: Record<string, string> = { research: "explorer", design: "designer", review: "verifier" };
 
-export function checkDelegate(tool: string, input: { subagent_type?: unknown; role?: unknown; mode?: unknown; target?: { model?: unknown } }): string | undefined {
+type Target = { providerInstanceId: string; model: string; options?: Record<string, string> };
+type DelegateTarget = { providerInstanceId?: unknown; model?: unknown; options?: unknown };
+
+function matchesSeat(seat: Target, target: DelegateTarget): boolean {
+	if (seat.model !== target.model) return false;
+	if (target.providerInstanceId !== undefined && target.providerInstanceId !== seat.providerInstanceId) return false;
+	if (!seat.options) return true;
+	if (target.providerInstanceId !== seat.providerInstanceId) return false;
+	const options = target.options;
+	return Object.entries(seat.options).every(([id, value]) => {
+		if (Array.isArray(options)) {
+			const entries = options.filter((entry) => entry?.id === id);
+			return entries.length === 1 && entries[0].value === value;
+		}
+		return (options as Record<string, unknown> | undefined)?.[id] === value;
+	});
+}
+
+export function checkDelegate(tool: string, input: { subagent_type?: unknown; role?: unknown; mode?: unknown; target?: DelegateTarget }): string | undefined {
 	if (tool === "Agent" || tool === "Task") {
 		const type = String(input.subagent_type ?? "");
 		const role = type.replace(/^zstack:/, "");
@@ -80,19 +98,20 @@ export function checkDelegate(tool: string, input: { subagent_type?: unknown; ro
 	}
 	const agent = ROLES[String(input.role ?? "")];
 	if (!agent) return undefined;
-	let seats: { model: string }[];
+	let seats: Target[];
 	try {
-		const entry = JSON.parse(dump()).models[agent];
-		seats = Array.isArray(entry) ? entry : [entry];
+		const targets: Record<string, Target> = JSON.parse(execFileSync("python3", ["-I", QUEUE, "targets"], { encoding: "utf8", timeout: 10000 }));
+		seats = Object.entries(targets).filter(([key]) => key.split(":")[0] === agent).map(([, target]) => target);
 	} catch {
 		return `blocked: the config could not be read, so the ${agent}'s model is unknown.`;
 	}
-	const model = input.target?.model;
-	if (seats.some((x) => x.model === model))
-		return input.mode === "wait" ? undefined
-			: `blocked: start the ${agent} with mode "wait" and a timeout long enough for its work, and wait for its answer inside this turn. When your turn ends, the queue takes your item as finished.`;
-	return seats.some((x) => x.model === model) ? undefined
-		: `blocked: the ${agent} runs on ${seats.map((x) => x.model).join(" or ")}, not ${typeof model === "string" ? model : "the model this thread runs on"}. Pass it as target.model.`;
+	const target = input.target ?? {};
+	if (!seats.some((seat) => seat.model === target.model))
+		return `blocked: the ${agent} runs on ${seats.map((x) => x.model).join(" or ")}, not ${typeof target.model === "string" ? target.model : "the model this thread runs on"}. Pass it as target.model.`;
+	if (!seats.some((seat) => matchesSeat(seat, target)))
+		return `blocked: use the complete ${agent} target from queue.py targets, including its provider and configured effort.`;
+	return input.mode === "wait" ? undefined
+		: `blocked: start the ${agent} with mode "wait" and a timeout long enough for its work, and wait for its answer inside this turn. When your turn ends, the queue takes your item as finished.`;
 }
 
 export function check(tool: "bash" | "write", target: string, cwd: string | undefined): string | undefined {

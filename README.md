@@ -42,6 +42,9 @@ Config has three layers, and `queue.py` is the one reader of all of them (`check
 - **A machine** is `machines/<hostname>.toml`: the models its roles run on, its thread cap and disk floor, where it sends a wake, and each repo it works on with its clone, its state folder and the labels this machine picks up. `ZSTACK_MACHINE` names another file; `machines/default.toml` is the fallback.
 - **A repo** is `repos/<owner>/<name>/`. `policy.toml` holds its values: the gate check, the labels that hold, force a review or preapprove, who "we" are, whose PRs are review-only or skipped, the patent hold's words if it has one, and whether an outside PR is salvaged or sent back. `invariants.toml` holds its own invariants and judgment, which name those values by key.
 
+Each seat in `[models]` can set its own effort, for example `coding = { provider = "claudeAgent", model = "claude-opus-5-5", effort = "medium" }`.
+Choose `low`, `medium` or `high`. Omit `effort` to keep the harness default. `queue.py targets` prints the T3 targets for each seat, using `effort` for Claude, `reasoningEffort` for Codex and `thinking` for pi. The pi extension passes the seat's effort as `--thinking`, even when the child uses the parent's model.
+
 `config/` ships an example of the last two: a machine working on `acme/app`. Keep your own in a private repo with the same `machines/` and `repos/` folders, clone it on each machine, and point `ZSTACK_CONFIG` at it. A missing or invalid one stops every reader. The repo in play is `ZSTACK_REPO`, else the `origin` of the directory a command runs in, else the machine's only repo. `queue.py` reads and gates PRs only in `merge.repo`; a PR to this package never goes through it, and the owner merges it.
 
 An invariant names a value by its key in braces (`{merge.repo}`) and `queue.py` fills it in from the machine and repo in play.

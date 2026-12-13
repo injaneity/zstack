@@ -117,3 +117,25 @@ test("a helper runs on the model the config gives its role, never as a subagent 
 	assert.equal(delegate("review").status, 2);
 	assert.equal(delegate("implementation").status, 0);
 });
+
+test("a delegate must match provider, model and effort on one seat", (t) => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seat-"));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	fs.cpSync(path.join(root, "config"), dir, { recursive: true });
+	const machine = path.join(dir, "machines/default.toml");
+	fs.writeFileSync(machine, fs.readFileSync(machine, "utf8").replace(/designer = \[[^\]]+\]/, `designer = [
+		{ provider = "codex", model = "same", effort = "high" },
+		{ provider = "claudeAgent", model = "same", effort = "low" },
+	]`));
+	const run = (providerInstanceId: string, options?: unknown) => guard({
+		tool_name: "mcp__t3-code__delegate_task",
+		tool_input: { role: "design", mode: "wait", target: { providerInstanceId, model: "same", options } },
+	}, { ZSTACK_CONFIG: dir, ZSTACK_MACHINE: "default" });
+	assert.equal(run("codex", { reasoningEffort: "high" }).status, 0);
+	assert.equal(run("claudeAgent", [{ id: "effort", value: "low" }]).status, 0);
+	for (const options of [undefined, { reasoningEffort: "low" }, { effort: "low" }, [{ id: "reasoningEffort", value: "high" }, { id: "reasoningEffort", value: "low" }]]) {
+		const result = run("codex", options);
+		assert.equal(result.status, 2);
+		assert.match(result.stderr, /configured effort/);
+	}
+});
