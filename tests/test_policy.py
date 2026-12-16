@@ -53,10 +53,26 @@ class Policy(unittest.TestCase):
                          {k: project[k] for k in ("people", "patent", "issues", "review")})
         self.assertEqual(dump["merge"], {"repo": "acme/app", **project["merge"]})
         self.assertEqual(dump["repos"], ["acme/app"])
-        self.assertEqual(dump["host"], {"clone": "~/work/app", "root": "~/zstack/acme/app", "repos": ["acme/app"], "labels": [], "unlabelled": True,
-                                        "all_labels": []})
+        self.assertEqual(dump["host"], {"clone": "~/work/app", "root": "~/zstack/acme/app", "repos": ["acme/app"], "roots": ["~/zstack/acme/app"],
+                                        "labels": [], "unlabelled": True, "all_labels": []})
         self.env["ONIGIRI_ROOT"] = "/somewhere/else/"
         self.assertEqual(self.run_("get", "host.root").stdout, "/somewhere/else\n")
+
+    def test_here_names_the_repo_only_in_a_clone_the_machine_works_on(self):
+        def at(url, **env):
+            d = Path(tempfile.mkdtemp(dir=self.pkg))
+            subprocess.run(["git", "init", "-q", str(d)], check=True)
+            if url:
+                subprocess.run(["git", "-C", str(d), "remote", "add", "origin", url], check=True)
+            p = subprocess.run([str(self.pkg / "queue.py"), "here"], capture_output=True, text=True, env={**self.env, **env}, cwd=d, timeout=60)
+            return p.returncode, p.stdout
+        self.assertEqual(at("git@github.com:Acme/App.git"), (0, "acme/app\n"))
+        self.assertEqual(at("https://github.com/acme/app"), (0, "acme/app\n"))
+        self.assertEqual(at("git@github.com:acme/other.git"), (4, ""))
+        self.assertEqual(at(None), (4, ""))
+        self.assertEqual(at(None, ZSTACK_REPO="acme/app"), (0, "acme/app\n"))
+        self.env["ZSTACK_CONFIG"] = str(self.pkg / "missing")
+        self.assertEqual(at("git@github.com:acme/app.git")[0], 1)
 
     def test_effort_belongs_to_one_seat(self):
         self.assertEqual(self.run_("seat", "designer:2").stdout, "codex gpt-6.1-terra\n")

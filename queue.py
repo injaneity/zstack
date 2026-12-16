@@ -54,6 +54,8 @@ USAGE = (
     "  queue.py seats                   every role and seat\n"
     "  queue.py get <key>               one config value by dotted key (`merge.repo`): a string or number as is, else JSON\n"
     "  queue.py dump                    the merged config as JSON\n"
+    "  queue.py here                    the repo this directory is a clone of, when this machine works on it (or ZSTACK_REPO);\n"
+    "                                   exits 4 anywhere else, where the session hooks do nothing\n"
     "  queue.py invariants [<id>...]    the invariants as markdown, as a thread reads them; ids name single ones\n"
     "  queue.py warm                    in a new worktree of the clone: share what git ignores in the clone, copy-on-write,\n"
     "                                   and say what\n"
@@ -253,6 +255,15 @@ def pick(here, want=None):
     raise Refused(f"this machine works on {', '.join(here)}; set ZSTACK_REPO or run from one of their clones")
 
 
+def here():
+    mine = list(validate_machine(read_toml(machine_file()))["repos"])
+    by, want = {x.lower(): x for x in mine}, os.environ.get("ZSTACK_REPO") or origin()
+    if want and want.lower() in by:
+        return print(by[want.lower()]) or 0
+    print(f"queue: {os.getcwd()} is not a clone of a repo this machine works on ({', '.join(mine)})", file=sys.stderr)
+    return 4
+
+
 def load(want=None):
     machine, known = validate_machine(read_toml(machine_file())), repos()
     by = {x.lower(): x for x in known}
@@ -280,6 +291,7 @@ def load(want=None):
     return {"schema": 1, **{k: machine[k] for k in MACHINE}, **{k: project[k] for k in REPO if k in project},
             "merge": {"repo": name, **project["merge"]}, "repos": known,
             "host": {"clone": place["clone"], "root": root, "repos": [by[x.lower()] for x in machine["repos"]],
+                     "roots": sorted({(root if v is place else v["root"]).rstrip("/") for v in machine["repos"].values()}),
                      "labels": place["labels"], "unlabelled": place["unlabelled"], "all_labels": sorted(every)}}
 
 
@@ -408,6 +420,8 @@ def config_command(argv):
             if os.path.isdir(clone) and not who.strip():
                 raise Refused(f"{clone} has no git user.email, so a commit there carries this machine's address: set one the forge knows")
         return print(f"queue: {CONFIG} is valid for {', '.join(every)} on {os.path.basename(machine_file())[:-5]}") or 0
+    if argv == ["here"]:
+        return here()
     if argv[:1] == ["invariants"]:
         return print(render(invariants(), argv[1:]), end="") or 0
     if argv == ["warm"]:
