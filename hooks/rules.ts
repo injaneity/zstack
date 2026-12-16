@@ -130,7 +130,8 @@ function gitPlaces({ words: w, raw, dirs }: Cmd): (string | undefined)[] {
 }
 
 const PUSH_VALUE_OPTS = new Set(["-o", "--push-option", "--receive-pack", "--exec", "--repo"]);
-const GITHUB = /github\.com[:/]+([^/\s#?]+)\/([^/\s#?]+?)(?:\.git)?(?:[/#?].*)?$/i;
+const GITHUB = /^(?:(?:https|ssh|git):\/\/(?:[\w.-]+@)?|[\w.-]+@)?(?:www\.)?github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i;
+const HOSTED = /^(?:[a-z][\w+.-]*:\/\/(?:[^@/\s]+@)?|[\w.-]+@)([\w.-]+)[:/]/i;
 
 function pushTargets(c: Cmd, places: (string | undefined)[], local: (dir: string | undefined) => boolean, host: Host): (string | undefined)[] {
 	const w = c.words, i = pushAt(w);
@@ -146,8 +147,8 @@ function pushTargets(c: Cmd, places: (string | undefined)[], local: (dir: string
 	if (named !== undefined && /[$`]/.test(named)) return [undefined];
 	if (named !== undefined && /^(\/|\.|~|file:)/.test(named)) return local(named.startsWith("/") ? named : undefined) ? [undefined] : [""];
 	if (named !== undefined && (/:\/\/|^[^/\s]+@[^:\s]+:|github\.com/i.test(named))) {
-		const m = named.match(GITHUB);
-		return [m ? `${m[1]}/${m[2]}`.toLowerCase() : ""];
+		const m = named.match(GITHUB), host = named.match(HOSTED)?.[1].toLowerCase();
+		return [m ? `${m[1]}/${m[2]}`.toLowerCase() : host && !/(^|\.)github\.com$/.test(host) ? "" : undefined];
 	}
 	return places.map((d) => (d === undefined || !host.pushRepo ? undefined : host.pushRepo(d, named)));
 }
@@ -406,7 +407,7 @@ export function checkBash(command: string, owned: Owned, host: Host = NO_HOST, c
 	const subst = /`|\$\(|<\(/.test(command);
 	for (const c of simpleCommands(command, [cwd])) {
 		const places = c.words[0] === "git" ? gitPlaces(c) : [];
-		const named = owned && c.raw.some((a) => [...owned].some((r) => a.toLowerCase().includes(r)));
+		const named = owned && c.raw.some((a) => [...owned].some((r) => a.toLowerCase().replace(/\/+/g, "/").includes(r)));
 		const mine = c.words[0] === "git" && (places.some(local) || !owned || named
 			|| (pushAt(c.words) >= 0 && (subst || pushTargets(c, places, local, host).some((r) => r === undefined || owned.has(r)))));
 		const push = mine ? gitPush(c.words, c.raw) : undefined;
