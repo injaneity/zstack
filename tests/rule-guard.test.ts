@@ -375,3 +375,16 @@ test("a coding thread reports to the queue but never moves it, and never marks a
 		`export T3CODE_THREAD_ID=t-0 && ${verdict}`, "unset ZSTACK_PARENT_THREAD_ID; git push", "./queue.py pass"])
 		assert.match(checkBash(c, OWNED, inThread, inApp) ?? "", /^blocked: /, c);
 });
+
+test("outside a configured repo a push is the session's own, unless it runs in a configured clone or a directory the guard can't tell", () => {
+	const local = (dir: string | undefined) => dir === undefined || repoAt(dir) === "acme/app";
+	const at = (c: string, cwd: string) => checkBash(c, OWNED, host, cwd, OWNED, local);
+	assert.equal(at("git push --force origin main", "/scratch"), undefined);
+	assert.equal(at("git push --no-verify", "/scratch"), undefined);
+	assert.match(at("git push --force", inApp) ?? "", /^blocked: /);
+	assert.match(at(`cd ${inApp} && git push --force`, "/scratch") ?? "", /^blocked: /);
+	assert.match(at('cd "$X" && git push --force', "/scratch") ?? "", /^blocked: /);
+	assert.match(at("gh pr merge 1 -R acme/app", "/scratch") ?? "", /^blocked: /);
+	assert.equal(checkWrite("/tmp/queue.json", false), undefined);
+	assert.match(checkWrite("/tmp/queue.json") ?? "", /^blocked: /);
+});

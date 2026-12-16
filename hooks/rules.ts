@@ -361,9 +361,10 @@ function operands(args: string[], valued: Set<string> = new Set()): string[] {
 	return out;
 }
 
-export function checkBash(command: string, owned: Owned, host: Host = NO_HOST, cwd?: string, issues: Owned = new Set()): string | undefined {
+export function checkBash(command: string, owned: Owned, host: Host = NO_HOST, cwd?: string, issues: Owned = new Set(), local: (dir: string | undefined) => boolean = () => true): string | undefined {
 	for (const c of simpleCommands(command, [cwd])) {
-		const why = (c.words[0] === "git" ? gitPush(c.words, c.raw) : ghOwned(c, owned, host) ?? ghLabels(c, owned, host)) ?? threadOnly(c, owned, host, cwd);
+		const push = c.words[0] === "git" && c.dirs.some(local) ? gitPush(c.words, c.raw) : undefined;
+		const why = (c.words[0] === "git" ? push : ghOwned(c, owned, host) ?? ghLabels(c, owned, host)) ?? threadOnly(c, owned, host, cwd);
 		if (why) return `blocked: ${why}. The invariants forbid it; if you think it is needed, put it under questions:.`;
 		const words = ghPrText(c, owned, host);
 		if (words) return `blocked: ${words}. ${TEXT_WAY}`;
@@ -373,6 +374,6 @@ export function checkBash(command: string, owned: Owned, host: Host = NO_HOST, c
 	return undefined;
 }
 
-export function checkWrite(file: string): string | undefined {
-	return /(^|\/)queue\.json$/.test(file.replace(/^@/, "")) ? "blocked: it writes the queue's file. Only `queue.py` writes it (the invariant own-controls)." : undefined;
+export function checkWrite(file: string, guarded = true): string | undefined {
+	return guarded && /(^|\/)queue\.json$/.test(file.replace(/^@/, "")) ? "blocked: it writes the queue's file. Only `queue.py` writes it (the invariant own-controls)." : undefined;
 }
