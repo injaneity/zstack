@@ -21,6 +21,7 @@ export interface Host {
 	readText?(file: string, dir: string | undefined): string | undefined;
 	thread?: string;
 	gate?(repo: string, pr: number, head: string): string | undefined;
+	pushRepo?(dir: string, remote: string | undefined): string | undefined;
 }
 const NO_HOST: Host = { repoAt: () => undefined };
 
@@ -128,9 +129,27 @@ function gitPlaces({ words: w, raw, dirs }: Cmd): (string | undefined)[] {
 	return out;
 }
 
-function pushesTo(w: string[]): string[] {
-	const i = pushAt(w);
-	return i < 0 ? [] : w.slice(i + 1).flatMap((a) => a.match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/)?.[1].toLowerCase() ?? []);
+const PUSH_VALUE_OPTS = new Set(["-o", "--push-option", "--receive-pack", "--exec", "--repo"]);
+const GITHUB = /github\.com[:/]+([^/\s#?]+)\/([^/\s#?]+?)(?:\.git)?(?:[/#?].*)?$/i;
+
+function pushTargets(c: Cmd, places: (string | undefined)[], local: (dir: string | undefined) => boolean, host: Host): (string | undefined)[] {
+	const w = c.words, i = pushAt(w);
+	let named: string | undefined;
+	for (let k = i + 1; k < w.length && named === undefined; k++) {
+		const m = w[k].match(/^--repo=(.*)$/s);
+		if (m) named = m[1];
+		else if (w[k] === "--repo") named = w[k + 1] ?? "";
+		else if (w[k] === "--") named = w[k + 1];
+		else if (PUSH_VALUE_OPTS.has(w[k])) k++;
+		else if (!w[k].startsWith("-")) named = w[k];
+	}
+	if (named !== undefined && /[$`]/.test(named)) return [undefined];
+	if (named !== undefined && /^(\/|\.|~|file:)/.test(named)) return local(named.startsWith("/") ? named : undefined) ? [undefined] : [""];
+	if (named !== undefined && (/:\/\/|^[^/\s]+@[^:\s]+:|github\.com/i.test(named))) {
+		const m = named.match(GITHUB);
+		return [m ? `${m[1]}/${m[2]}`.toLowerCase() : ""];
+	}
+	return places.map((d) => (d === undefined || !host.pushRepo ? undefined : host.pushRepo(d, named)));
 }
 
 function ghNamedRepo(w: string[]): string | undefined {
@@ -384,8 +403,12 @@ function operands(args: string[], valued: Set<string> = new Set()): string[] {
 }
 
 export function checkBash(command: string, owned: Owned, host: Host = NO_HOST, cwd?: string, issues: Owned = new Set(), local: (dir: string | undefined) => boolean = () => true): string | undefined {
+	const subst = /`|\$\(|<\(/.test(command);
 	for (const c of simpleCommands(command, [cwd])) {
-		const mine = c.words[0] === "git" && (gitPlaces(c).some(local) || !owned || pushesTo(c.words).some((r) => owned.has(r)));
+		const places = c.words[0] === "git" ? gitPlaces(c) : [];
+		const named = owned && c.raw.some((a) => [...owned].some((r) => a.toLowerCase().includes(r)));
+		const mine = c.words[0] === "git" && (places.some(local) || !owned || named
+			|| (pushAt(c.words) >= 0 && (subst || pushTargets(c, places, local, host).some((r) => r === undefined || owned.has(r)))));
 		const push = mine ? gitPush(c.words, c.raw) : undefined;
 		const why = (c.words[0] === "git" ? push : ghOwned(c, owned, host) ?? ghLabels(c, owned, host)) ?? threadOnly(c, owned, host, cwd);
 		if (why) return `blocked: ${why}. The invariants forbid it; if you think it is needed, put it under questions:.`;

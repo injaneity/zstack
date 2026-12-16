@@ -18,6 +18,25 @@ function originRepo(dir: string): string | null | undefined {
 	}
 }
 
+function pushRepo(dir: string, remote: string | undefined): string | undefined {
+	const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"] }).trim();
+	try {
+		let name = remote;
+		if (name === undefined) {
+			try {
+				name = git("rev-parse", "--symbolic-full-name", "@{push}").split("/")[2];
+			} catch {
+				name = "origin";
+			}
+		}
+		const url = git("remote", "get-url", "--push", name);
+		const m = url.match(/github\.com[:/]+([^/\s]+)\/([^/\s]+?)(\.git)?\/?$/i);
+		return m ? `${m[1]}/${m[2]}`.toLowerCase() : "";
+	} catch {
+		return undefined;
+	}
+}
+
 const QUEUE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../queue.py");
 const dump = () => execFileSync("python3", ["-I", QUEUE, "dump"], { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"] });
 function config(): { merge: { hold_label: string; review_label: string; preapproved_labels: string[] }; host: { repos: string[]; roots: string[] } } | null {
@@ -79,7 +98,7 @@ export function release(cwd?: string): void {
 	} catch {}
 }
 
-const host: Host = { gate, labels, readonly, repoAt: originRepo, readText, get ghRepo() { return process.env.GH_REPO || undefined; }, thread: process.env[THREAD_VAR] || undefined };
+const host: Host = { gate, labels, readonly, repoAt: originRepo, pushRepo, readText, get ghRepo() { return process.env.GH_REPO || undefined; }, thread: process.env[THREAD_VAR] || undefined };
 
 const ROLES: Record<string, string> = { research: "explorer", design: "designer", review: "verifier" };
 

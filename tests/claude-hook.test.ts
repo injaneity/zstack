@@ -154,12 +154,17 @@ test("outside a repo the machine works on, the session hooks do nothing and the 
 		const r = session(event, elsewhere, i);
 		assert.deepEqual([r.status, r.stdout, r.stderr], [0, "", ""], `${event} ${i}`);
 	}
-	const bash = (command: string) => guard({ tool_name: "Bash", tool_input: { command }, cwd: "/tmp" }, elsewhere).status;
+	const other = fs.mkdtempSync(path.join(os.tmpdir(), "zstack-other-"));
+	spawnSync("git", ["init", "-q", other]);
+	spawnSync("git", ["-C", other, "remote", "add", "origin", "git@github.com:other/x.git"]);
+	const bash = (command: string) => guard({ tool_name: "Bash", tool_input: { command }, cwd: other }, elsewhere).status;
 	assert.equal(bash("git push --force origin main"), 0);
 	assert.equal(bash("git push --no-verify"), 0);
 	assert.equal(bash(`gh pr merge 12 --repo ${repo}`), 2);
 	assert.equal(bash(`gh pr edit 12 --repo ${repo} --remove-label hold`), 2);
 	assert.equal(bash(`gh issue close 3 --repo ${repo}`), 2);
+	assert.equal(bash(`git push --force https://github.com/${repo}.git main`), 2);
+	fs.rmSync(other, { recursive: true });
 	const write = (file_path: string) => guard({ tool_name: "Write", tool_input: { file_path }, cwd: "/tmp" }, elsewhere).status;
 	assert.equal(write("/tmp/other/queue.json"), 0);
 	assert.equal(write(`${state}/queue.json`), 2);
