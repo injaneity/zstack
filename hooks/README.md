@@ -18,7 +18,7 @@ Commands are split into simple commands and stripped of wrappers (`env`, `sudo`,
 
 ## Where it acts
 
-zstack works only in a session whose directory is a clone of a repo the machine file lists, or whose `ZSTACK_REPO` names one (`queue.py here`, which exits 4 anywhere else). The session-start, stop and session-end hooks exit at once elsewhere, so they print no invariants, warm nothing and release nothing. Elsewhere the guard still refuses what rules 2, 3, 5 and 7 refuse when the command targets a configured repo, and a write to the queue's file under any of the machine's `root`s. It lets through a push from a directory that is not such a clone, a `queue.json` outside those roots, and the helper checks below. A config it cannot read counts as here, so a broken config still refuses.
+zstack works only in a session whose directory is a clone of a repo the machine file lists, or whose `ZSTACK_REPO` names one (`queue.py here`, which exits 4 anywhere else). The session-start, stop and session-end hooks exit at once elsewhere, so they print no invariants, warm nothing and release nothing. Elsewhere the guard still refuses what rules 2, 3, 5 and 7 refuse when the command targets a configured repo, and a write to the queue's file under any of the machine's `root`s. It lets through a push that neither runs in such a clone (by the session's directory, `cd`, `-C`, `--git-dir`, `--work-tree`, `GIT_DIR` or `GIT_WORK_TREE`) nor names a configured repo's URL, a `queue.json` outside those roots, and the helper checks below. A config it cannot read counts as here, so a broken config still refuses.
 
 ## Limits
 

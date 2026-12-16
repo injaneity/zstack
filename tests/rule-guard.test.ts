@@ -384,6 +384,11 @@ test("outside a configured repo a push is the session's own, unless it runs in a
 	assert.match(at("git push --force", inApp) ?? "", /^blocked: /);
 	assert.match(at(`cd ${inApp} && git push --force`, "/scratch") ?? "", /^blocked: /);
 	assert.match(at('cd "$X" && git push --force', "/scratch") ?? "", /^blocked: /);
+	for (const c of [`git -C ${inApp} push -f`, `git -C ../app/wt push -f`, `git --git-dir=${inApp}/.git push -f`, `git --work-tree ${inApp} push -f`, `GIT_DIR=${inApp}/.git git push -f`,
+		"git -C \"$X\" push -f", "git push --force https://github.com/acme/app.git main", "git push -f git@github.com:Acme/App main"])
+		assert.match(at(c, "/scratch") ?? "", /^blocked: /, c);
+	assert.equal(at("git -C /scratch/y push -f", "/scratch"), undefined);
+	assert.equal(at("git push --force https://github.com/other/x main", "/scratch"), undefined);
 	assert.match(at("gh pr merge 1 -R acme/app", "/scratch") ?? "", /^blocked: /);
 	assert.equal(checkWrite("/tmp/queue.json", false), undefined);
 	assert.match(checkWrite("/tmp/queue.json") ?? "", /^blocked: /);

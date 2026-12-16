@@ -111,6 +111,28 @@ function gitPush(w: string[], raw: string[]): string | undefined {
 	return undefined;
 }
 
+function gitPlaces({ words: w, raw, dirs }: Cmd): (string | undefined)[] {
+	const out: (string | undefined)[] = [...dirs];
+	const at = (v: string | undefined) => (v === undefined || /^[~$`]|[$`]/.test(v) ? [undefined] : v.startsWith("/") ? [path.posix.resolve(v)] : dirs.map((d) => d && path.posix.resolve(d, v)));
+	for (const a of raw.slice(0, raw.length - w.length)) {
+		const m = a.match(/^GIT_(?:DIR|WORK_TREE)=(.*)$/s);
+		if (m) out.push(...at(m[1]));
+	}
+	let end = 1;
+	while (end < w.length && w[end].startsWith("-")) {
+		const m = w[end].match(/^(--git-dir|--work-tree)=(.*)$/s);
+		if (m) out.push(...at(m[2]));
+		else if (["-C", "--git-dir", "--work-tree"].includes(w[end])) out.push(...at(w[end + 1]));
+		end += GIT_VALUE_OPTS.has(w[end]) ? 2 : 1;
+	}
+	return out;
+}
+
+function pushesTo(w: string[]): string[] {
+	const i = pushAt(w);
+	return i < 0 ? [] : w.slice(i + 1).flatMap((a) => a.match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/)?.[1].toLowerCase() ?? []);
+}
+
 function ghNamedRepo(w: string[]): string | undefined {
 	const named = (m: RegExpMatchArray | null | undefined) => (m ? repoName(m[1]) : undefined);
 	if (w[1] === "api") return named(operands(w.slice(2), GH_API_VALUE_OPTS)[0]?.match(/^(?:https?:\/\/[^/]+\/)?\/?repos\/([^/]+\/[^/]+)\//));
@@ -363,7 +385,8 @@ function operands(args: string[], valued: Set<string> = new Set()): string[] {
 
 export function checkBash(command: string, owned: Owned, host: Host = NO_HOST, cwd?: string, issues: Owned = new Set(), local: (dir: string | undefined) => boolean = () => true): string | undefined {
 	for (const c of simpleCommands(command, [cwd])) {
-		const push = c.words[0] === "git" && c.dirs.some(local) ? gitPush(c.words, c.raw) : undefined;
+		const mine = c.words[0] === "git" && (gitPlaces(c).some(local) || !owned || pushesTo(c.words).some((r) => owned.has(r)));
+		const push = mine ? gitPush(c.words, c.raw) : undefined;
 		const why = (c.words[0] === "git" ? push : ghOwned(c, owned, host) ?? ghLabels(c, owned, host)) ?? threadOnly(c, owned, host, cwd);
 		if (why) return `blocked: ${why}. The invariants forbid it; if you think it is needed, put it under questions:.`;
 		const words = ghPrText(c, owned, host);
