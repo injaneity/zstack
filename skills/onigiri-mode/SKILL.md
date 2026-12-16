@@ -1,6 +1,6 @@
 ---
 name: onigiri-mode
-description: "Read in full before any coding task: how a coding thread works under zstack, whatever harness runs it. One thread owns one task and writes all its code; delegates explore, design and verify. Use for /onigiri-mode, /skill:onigiri-mode, or any real change rather than a quick answer."
+description: "Read in full before any coding task in a repo zstack's config lists: how a coding thread works under zstack, whatever harness runs it. One thread owns one task and writes all its code; delegates explore, design and verify. Use for /onigiri-mode, /skill:onigiri-mode, or any real change rather than a quick answer."
 license: MIT
 ---
 
