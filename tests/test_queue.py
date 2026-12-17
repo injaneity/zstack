@@ -1025,6 +1025,22 @@ class Approve(Case):
         self.forge.issues[1] = []
         self.assertEqual(queue.step(self.pol)["cleared"], [{"id": "app-1", "why": "PR 40 merged"}])
 
+    def test_recovered_followup_start_consumes_the_head(self):
+        self.run_("a", thread="first")
+        self.pr_open(40)
+        queue.verified(self.pol, "a", 40, H1, "fail")
+        queue.release(self.pol, "a")
+        self.status["first"] = "completed"
+        with patch.object(queue, "launch", side_effect=queue.Refused("uncertain start")):
+            queue.step(self.pol)
+        row = self.file()["running"]["a"]
+        self.listing = [{"threadId": "recovered", "title": "a", "createdAt": row["at"]}]
+        queue.reconcile(self.pol)
+        self.assertEqual(self.file()["running"]["a"]["followup"], {"pr": 40, "head": H1})
+        queue.release(self.pol, "a")
+        self.status["recovered"] = "completed"
+        self.assertIsNone(queue.step(self.pol)["launched"])
+
     def test_one_followup_per_pr_head_until_approval_or_new_head(self):
         self.run_("a", thread="first")
         self.pr_open(40)
@@ -1155,6 +1171,7 @@ class Approve(Case):
             self.assertEqual(queue.step(self.pol)["launched"]["id"], "a")
             queue.release(self.pol, "a")
             self.status, self.pol["run"]["threads"] = {"t-a": "gone", "t-a2": "gone"}, 0
+            queue.approve(self.pol, "a")
             queue.step(self.pol)
         self.assertEqual(self.file()["tasks"]["a"]["kept"], ["/nowhere/wt-a", "/nowhere/wt-a2"])
 

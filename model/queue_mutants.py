@@ -270,6 +270,13 @@ M = [
         "ARefusedPushWaitsForAPerson",
     ),
     (
+        "repeat-a-followup-on-the-same-head",
+        "a second follow-up starts without a new head or owner approval",
+        [(r"Eligible(i) == Needed(i) /\ i \notin followup", r"Eligible(i) == Needed(i)")],
+        "OneFollowupPerHead",
+        RESUMES,
+    ),
+    (
         "an-ended-wait-is-stuck",
         "a waiting PR whose thread has ended, and whose head needs that thread's work, waits on the ended thread for good",
         [('Resume(m, i) == Stuck(m, i) /\\ Set', 'Resume(m, i) == Stuck(m, i) /\\ FALSE /\\ Set')],
