@@ -2246,6 +2246,11 @@ class Pass(Case):
                     LAUNCH(self.pol, up)
                 args = json.loads((self.root / "calls").read_text().splitlines()[-2])["argv"]
                 self.assertEqual(args[args.index("--provider"):args.index("--worktree")], ["--provider", name, "--model", model, "--option", option])
+            checked = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=seed, text=True).strip()
+            git("commit", "-q", "--allow-empty", "-m", "branch advanced before fetch", cwd=seed)
+            LAUNCH(self.pol, dict(up, base="origin/trunk", followup_head=checked))
+            args = json.loads((self.root / "calls").read_text().splitlines()[-2])["argv"]
+            self.assertEqual(args[args.index("--worktree") + 1], checked)
             (self.root / "mode").write_text("no-show")
             self.assertEqual(LAUNCH(self.pol, up), ("mcp:1", None))
             (self.root / "mode").write_text("no-start")

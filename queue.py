@@ -842,7 +842,7 @@ def launch(pol, up):
     target = t3_target(seat_for("main", pol))
     options = [arg for k, v in target.get("options", {}).items() for arg in ("--option", f"{k}={v}")]
     got = t3(pol, "start", clone, "-", "--title", up["id"], "--provider", target["providerInstanceId"], "--model", target["model"],
-             *options, "--worktree", base.strip(),
+             *options, "--worktree", up.get("followup_head") or base.strip(),
              stdin=brief(pol, up))
     if not isinstance(got, dict):
         raise Refused(f"no thread started for {up['id']}: {got}")
