@@ -1,0 +1,103 @@
+# One config file for one machine and every repo it works on.
+# Point ZSTACK_CONFIG at your own copy (a file path or a folder containing zstack.toml).
+# Anything outside [repos] is untouched by zstack, and each hook runs only when enabled under [hooks].
+schema = 1
+
+# Provider, model, and optional effort ("low", "medium", "high") for each role.
+# `main` explores, designs, opens PRs, and decides merge or no merge.
+# `designer` gives a second opinion on the design, `coding` implements it, and `verifier` verifies cold.
+[models]
+main = { provider = "claudeAgent", model = "claude-opus-5-5" }
+designer = { provider = "codex", model = "gpt-6.1-terra" }
+coding = { provider = "codex", model = "gpt-6.1-terra" }
+verifier = { provider = "codex", model = "gpt-6.1-terra" }
+
+# Hooks are opt-in: omit this section or set a hook to false to turn it off.
+# Individual repos may override any key under [repos."owner/name".hooks].
+[hooks]
+invariants = true
+warm = true
+guard = true
+release = true
+
+[run]
+idle_min = 150
+threads = 3
+t3 = "t3"
+lost_min = 15
+disk_floor_gb = 20
+
+[wake]
+url = "https://example.invalid/wake"
+key_file = "~/.config/zstack/wake-key"
+
+[repos."acme/app"]
+clone = "~/work/app"
+root = "~/zstack/acme/app"
+labels = []
+unlabelled = true
+
+[repos."acme/app".people]
+me = "octo"
+owner = "Robin"
+review_only = ["f-teammate"]
+skip = ["app/app-agents"]
+
+[repos."acme/app".patent]
+held_words = ["skyhook", "vaultkey", "sealing"]
+skip_lockfiles = [
+  "Cargo.lock", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock", "poetry.lock",
+  "pdm.lock", "Pipfile.lock", "bun.lock", "bun.lockb", "composer.lock", "Gemfile.lock", "go.sum", "flake.lock",
+  "Package.resolved", "packages.lock.json", "gradle.lockfile", "pubspec.lock", "mix.lock",
+]
+private_repo = "acme/app-private"
+
+[repos."acme/app".merge]
+gate_check = "ci-gate"
+review_label = "needs-review"
+preapproved_labels = ["preapproved"]
+hold_label = "hold"
+
+[repos."acme/app".issues]
+fixes = "Fixes #{issue}"
+refs = "Refs #{issue}"
+salvaged_from = "Salvaged from #{pr}"
+
+[repos."acme/app".review]
+outside = "salvage"
+
+[[repos."acme/app".invariant]]
+id = "patent"
+text = '''A change whose diff touches {patent.held_words:or} is never pushed to public `{merge.repo}`; it goes to the private repo `{patent.private_repo}`. The pre-push hook makes that choice: if it says "patent hold", follow its message and never retry or push elsewhere. This decides only where a change is pushed, so work on {patent.held_words:and} normally.'''
+enforced = "the clone's pre-push hook, `queue.py pre-push`; the guard refuses `--no-verify`"
+test = "tests/test_patent_push.py"
+
+[[repos."acme/app".invariant]]
+id = "text"
+text = '''PR titles use Conventional Commit syntax. Commit messages, PR titles and PR bodies name no model, agent or tool, with no `Co-authored-by` trailer or "Generated with" line for one, and no local machine paths.'''
+enforced = "the guard, on `gh pr create` and `gh pr edit`; the pre-push hook, for trailers"
+test = "tests/rule-guard.test.ts"
+
+[[repos."acme/app".invariant]]
+id = "issue-close"
+text = '''A `{merge.repo}` issue is closed by hand only when one of our merged PRs fixed it, with a comment naming that PR: `gh issue close <n> -R {merge.repo} --comment "Fixed by #<pr>."`.'''
+enforced = "the guard"
+test = "tests/rule-guard.test.ts"
+
+[[repos."acme/app".invariant]]
+id = "teammates"
+text = '''A PR or issue by {people.review_only:or} gets a first review and nothing else: its review thread pushes nothing and posts nothing, and puts every comment for the author in its report.'''
+enforced = "the queue marks that review read-only, and the guard refuses every push and every GitHub write from its thread while the item is running or waiting"
+test = "tests/rule-guard.test.ts"
+
+[[repos."acme/app".guidance]]
+id = "text-titles"
+text = '''Use `fix(...)` or `feat(...)`, not `refactor(...)`, when a change touches release-tracked packages. Write the plan and proof as the PR body, and call the checks "the scoped repository checks".'''
+
+[[repos."acme/app".guidance]]
+id = "merge-fork-runs"
+text = '''Approve fork workflow runs on `{merge.repo}` that await approval, so CI runs: `gh api -X POST repos/{merge.repo}/actions/runs/<id>/approve`. That is not a review or a merge.'''
+
+[[repos."acme/app".guidance]]
+id = "merge-reverts"
+text = '''Never revert a PR, except with a revert PR for one of our own that a release check found regressed. Close only one of our own PRs that main or another PR has replaced.'''

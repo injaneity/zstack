@@ -5,11 +5,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/queue.py\" here > /dev/null 2>&1; [ \"$?\" = 4 ] && exit 0; python3 -I \"${CLAUDE_PLUGIN_ROOT}/queue.py\" invariants"
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/queue.py\" here --hook invariants > /dev/null 2>&1; [ \"$?\" = 4 ] && exit 0; python3 -I \"${CLAUDE_PLUGIN_ROOT}/queue.py\" invariants"
           },
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/queue.py\" here > /dev/null 2>&1; [ \"$?\" = 4 ] && exit 0; python3 -I \"${CLAUDE_PLUGIN_ROOT}/queue.py\" warm",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/queue.py\" here --hook warm > /dev/null 2>&1; [ \"$?\" = 4 ] && exit 0; python3 -I \"${CLAUDE_PLUGIN_ROOT}/queue.py\" warm",
             "timeout": 120
           }
         ]
@@ -31,7 +31,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/queue.py\" here > /dev/null 2>&1; [ \"$?\" = 4 ] && exit 0; python3 \"${CLAUDE_PLUGIN_ROOT}/queue.py\" release --hook > /dev/null; [ \"$?\" = 3 ] && exit 2; exit 0"
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/queue.py\" here --hook release > /dev/null 2>&1; [ \"$?\" = 4 ] && exit 0; python3 \"${CLAUDE_PLUGIN_ROOT}/queue.py\" release --hook > /dev/null; [ \"$?\" = 3 ] && exit 2; exit 0"
           }
         ]
       }
@@ -41,7 +41,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/queue.py\" here > /dev/null 2>&1; [ \"$?\" = 4 ] && exit 0; python3 \"${CLAUDE_PLUGIN_ROOT}/queue.py\" release --died > /dev/null 2>&1; exit 0",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/queue.py\" here --hook release > /dev/null 2>&1; [ \"$?\" = 4 ] && exit 0; python3 \"${CLAUDE_PLUGIN_ROOT}/queue.py\" release --died > /dev/null 2>&1; exit 0",
             "timeout": 60
           }
         ]
@@ -52,7 +52,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/queue.py\" here > /dev/null 2>&1; [ \"$?\" = 4 ] && exit 0; python3 \"${CLAUDE_PLUGIN_ROOT}/queue.py\" release > /dev/null 2>&1; exit 0",
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/queue.py\" here --hook release > /dev/null 2>&1; [ \"$?\" = 4 ] && exit 0; python3 \"${CLAUDE_PLUGIN_ROOT}/queue.py\" release > /dev/null 2>&1; exit 0",
             "timeout": 60
           }
         ]
