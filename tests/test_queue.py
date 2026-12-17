@@ -1025,6 +1025,43 @@ class Approve(Case):
         self.forge.issues[1] = []
         self.assertEqual(queue.step(self.pol)["cleared"], [{"id": "app-1", "why": "PR 40 merged"}])
 
+    def test_recovered_followup_start_consumes_the_head(self):
+        self.run_("a", thread="first")
+        self.pr_open(40)
+        queue.verified(self.pol, "a", 40, H1, "fail")
+        queue.release(self.pol, "a")
+        self.status["first"] = "completed"
+        with patch.object(queue, "launch", side_effect=queue.Refused("uncertain start")):
+            queue.step(self.pol)
+        row = self.file()["running"]["a"]
+        self.listing = [{"threadId": "recovered", "title": "a", "createdAt": row["at"]}]
+        queue.reconcile(self.pol)
+        self.assertEqual(self.file()["running"]["a"]["followup"], {"pr": 40, "head": H1})
+        queue.release(self.pol, "a")
+        self.status["recovered"] = "completed"
+        self.assertIsNone(queue.step(self.pol)["launched"])
+
+    def test_one_followup_per_pr_head_until_approval_or_new_head(self):
+        self.run_("a", thread="first")
+        self.pr_open(40)
+        queue.verified(self.pol, "a", 40, H1, "fail")
+        queue.release(self.pol, "a")
+        self.status["first"] = "completed"
+        self.threads["a"] = ("second", "/nowhere/second")
+        self.assertIsNotNone(queue.step(self.pol)["launched"])
+        queue.release(self.pol, "a")
+        self.status["second"] = "completed"
+        self.assertIsNone(queue.step(self.pol)["launched"])
+        self.assertIsNone(queue.step(self.pol, include_waiting=False)["launched"])
+        queue.approve(self.pol, "a")
+        self.threads["a"] = ("third", "/nowhere/third")
+        self.assertIsNotNone(queue.step(self.pol)["launched"])
+        queue.release(self.pol, "a")
+        self.status["third"] = "completed"
+        self.assertIsNone(queue.step(self.pol)["launched"])
+        self.forge.prs[40]["head"] = H2
+        self.assertIsNotNone(queue.step(self.pol)["launched"])
+
     def test_a_pr_dropped_from_the_merge_queue_whose_thread_ended_goes_back_to_tasks_once_with_its_priority_and_runs_on_that_pr(self):
         self.run_("a", thread="t-a", text="Fix the parser", priority=5)
         self.pr_open(40)
@@ -1134,6 +1171,7 @@ class Approve(Case):
             self.assertEqual(queue.step(self.pol)["launched"]["id"], "a")
             queue.release(self.pol, "a")
             self.status, self.pol["run"]["threads"] = {"t-a": "gone", "t-a2": "gone"}, 0
+            queue.approve(self.pol, "a")
             queue.step(self.pol)
         self.assertEqual(self.file()["tasks"]["a"]["kept"], ["/nowhere/wt-a", "/nowhere/wt-a2"])
 
@@ -2208,6 +2246,11 @@ class Pass(Case):
                     LAUNCH(self.pol, up)
                 args = json.loads((self.root / "calls").read_text().splitlines()[-2])["argv"]
                 self.assertEqual(args[args.index("--provider"):args.index("--worktree")], ["--provider", name, "--model", model, "--option", option])
+            checked = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=seed, text=True).strip()
+            git("commit", "-q", "--allow-empty", "-m", "branch advanced before fetch", cwd=seed)
+            LAUNCH(self.pol, dict(up, base="origin/trunk", followup_head=checked))
+            args = json.loads((self.root / "calls").read_text().splitlines()[-2])["argv"]
+            self.assertEqual(args[args.index("--worktree") + 1], checked)
             (self.root / "mode").write_text("no-show")
             self.assertEqual(LAUNCH(self.pol, up), ("mcp:1", None))
             (self.root / "mode").write_text("no-start")

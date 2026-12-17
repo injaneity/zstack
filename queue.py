@@ -767,6 +767,9 @@ def approve(pol, ident):
         unblocked = next((q[p][ident]["refused"]["refs"] for p in parts if q[p][ident].get("refused")), None)
         for p in parts:
             q[p][ident]["preapproved"] = True
+            q[p][ident].pop("followup", None)
+            if q[p][ident].get("task") and isinstance(q[p][ident]["task"], dict):
+                q[p][ident]["task"].pop("followup", None)
             if q[p][ident].get("refused"):
                 q[p][ident].update(refused=None, complete=False, died=False)
         return {"id": ident, "preapproved": parts[0], **({"unblocked": unblocked} if unblocked else {})}, True
@@ -839,7 +842,7 @@ def launch(pol, up):
     target = t3_target(seat_for("main", pol))
     options = [arg for k, v in target.get("options", {}).items() for arg in ("--option", f"{k}={v}")]
     got = t3(pol, "start", clone, "-", "--title", up["id"], "--provider", target["providerInstanceId"], "--model", target["model"],
-             *options, "--worktree", base.strip(),
+             *options, "--worktree", up.get("followup_head") or base.strip(),
              stdin=brief(pol, up))
     if not isinstance(got, dict):
         raise Refused(f"no thread started for {up['id']}: {got}")
@@ -869,7 +872,8 @@ def step(pol, *, include_waiting=True, admit=None):
         q["done"] = [d for d in q["done"] if d not in gone]
         if up:
             q["running"][up["id"]] = {**{k: up[k] for k in ("kind", "n", "preapproved", "readonly", "title", "priority")},
-                                      **{k: up[k] for k in ("os", "dropped", "seen", "queued", "requeued", "kept") if k in up},
+                                      **{k: up[k] for k in ("os", "dropped", "seen", "queued", "requeued", "kept", "followup", "followup_head")
+                                         if k in up},
                                       "thread": None, "worktree": None, "pr": up.get("pr"), "at": now(ms=True), "logged": True}
             if up["kind"] == "task":
                 q["running"][up["id"]]["task"] = q["tasks"][up["id"]]
@@ -886,6 +890,8 @@ def step(pol, *, include_waiting=True, admit=None):
     def record(q):
         q["tasks"].pop(up["id"], None)
         q["running"][up["id"]].update(thread=thread, worktree=worktree)
+        if up.get("followup_head"):
+            q["running"][up["id"]]["followup"] = {"pr": up["pr"], "head": up["followup_head"]}
         return dict(out, launched={"id": up["id"], "thread": thread, "worktree": worktree}), True
     return locked(pol, record)
 
@@ -913,6 +919,8 @@ def reconcile(pol):
                 if not mine:
                     continue
                 it["thread"], changed = mine[0], True
+                if it.get("followup_head"):
+                    it["followup"] = {"pr": it["pr"], "head": it["followup_head"]}
                 q["tasks"].pop(key, None)
             seen = t3(pol, "show", it["thread"], "--messages", "0")
             if not isinstance(seen, dict):
@@ -1413,14 +1421,18 @@ def shared(pol, q, it):
         any(on(x) and (x.get("resumed") or not terminal_status(pol, x)) for x in q["waiting"].values())
 
 
+def followup_allowed(it, live):
+    return it.get("followup") != {"pr": it["pr"], "head": live["headRefOid"]}
+
+
 def resume(pol, q, key, it, live, need):
     repo, pr, branch, row = pol["merge"]["repo"], it["pr"], live["headRefName"], it.get("task") or {}
     was = row.get("was") or row.get("task") or f"{repo}#{it['n']}: {it['title']}"
-    keep = {k: it[k] for k in ("dropped", "seen", "queued", "requeued") if k in it}
+    keep = {k: it[k] for k in ("dropped", "seen", "queued", "requeued", "followup") if k in it}
     priority = it["priority"] if "priority" in it else row["priority"] if "priority" in row else rank(labels_of(pol, it, live))
     target = row.get("os", it.get("os", "auto")) if it["kind"] == "task" else labelled_os(labels_of(pol, it, live))
     common = {"os": target, "was": was, "title": it["title"], "priority": priority, "preapproved": it["preapproved"],
-              "at": row.get("at") or it["at"], "kind": it["kind"], "n": it["n"], "pr": pr, **keep}
+              "at": row.get("at") or it["at"], "kind": it["kind"], "n": it["n"], "pr": pr, "followup_head": live["headRefOid"], **keep}
     kept = [x for x in it.get("kept", []) if listed(pol, x)[1]] + ([] if tidy(pol, it, True) else [it["worktree"]])
     told = "".join(f"\nAn old thread's worktree {x} still holds work that is not on the remote: read it with `git -C {shlex.quote(x)} status` and "
                    f"`git -C {shlex.quote(x)} log --branches --not --remotes`, and take what belongs to PR #{pr}." for x in kept)
@@ -1509,7 +1521,7 @@ def outcome(pol, q, key, merge=False, died=False, recheck=False):
         if said:
             v = q["verdicts"].get(str(it["pr"]))
             need = needs(pol, it, v, live) if standing(it)[1] and standing(it) != was else []
-            if need and terminal_status(pol, it) and not shared(pol, q, it):
+            if need and followup_allowed(it, live) and terminal_status(pol, it) and not shared(pol, q, it):
                 return resume(pol, q, key, it, live, need)
             return wait_open(said)
         if live and live["state"] == "OPEN":
@@ -1519,7 +1531,7 @@ def outcome(pol, q, key, merge=False, died=False, recheck=False):
                 live, why = pr_view(pol, it["pr"]), "the pass merged it, and GitHub still shows it open"
         if live and live["state"] == "OPEN":
             need = needs(pol, it, v, live) if (merge or recheck) and not it.get("queued") else []
-            if need and terminal_status(pol, it) and not shared(pol, q, it):
+            if need and followup_allowed(it, live) and terminal_status(pol, it) and not shared(pol, q, it):
                 return resume(pol, q, key, it, live, need)
             return wait_open(f"PR {it['pr']} is in the merge queue at head {it['queued']}" if it.get("queued") else
                              f"PR {it['pr']} waits for the owner: {why}")
@@ -1604,7 +1616,7 @@ def unresume(q, key):
     row = q["tasks"].pop(key)
     q["waiting"][key] = {**{k: row[k] for k in ("kind", "n", "pr", "preapproved", "title", "priority", "at")}, "readonly": False,
                          "thread": None, "worktree": None, "resumed": True,
-                         **{k: row[k] for k in ("os", "dropped", "seen", "queued", "requeued", "kept") if k in row},
+                         **{k: row[k] for k in ("os", "dropped", "seen", "queued", "requeued", "kept", "followup", "followup_head") if k in row},
                          **({"task": row} if row["kind"] == "task" else {})}
 
 
