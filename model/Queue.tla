@@ -1,7 +1,7 @@
 ---- MODULE Queue ----
 EXTENDS Naturals, FiniteSets, TLC
 
-CONSTANTS Machines, Items, Offline, BlockedAuto, Cap, Accepts, Review, Pre, Prio, NoTree, Garbles, Paged, Queues, Retries, Resumes, Hooked, Fills, Idles, Timeouts
+CONSTANTS Machines, Items, Offline, BlockedAuto, Cap, Accepts, Review, Pre, Prio, NoTree, Garbles, Paged, Queues, Retries, Resumes, Hooked, Fills, Idles, Timeouts, Adopted
 
 VARIABLES q, held, pre, unread, up, pr, status, stale, merged, inq, gone, lost, dropped, requeued, retried, broken, red, badMerge, okAtMerge, thread, pending, startedHeld, needless, jumped, crowded, endedUnverified, twoThreads, diedCleared, unmarkedCleared, refusedRerun, full, launchedFull, idle, cleanedLive
 
@@ -11,7 +11,7 @@ States == {"none", "running", "waiting", "done"}
 TypeOK ==
   /\ q \in [Machines -> [Items -> States]] /\ Paged \subseteq Items
   /\ held \subseteq Items /\ pre \subseteq Items /\ unread \subseteq Garbles /\ up \in BOOLEAN /\ pr \subseteq Items /\ stale \subseteq Items /\ merged \subseteq Items
-  /\ Queues \subseteq Items /\ Retries \subseteq Queues /\ Resumes \subseteq Items /\ Hooked \subseteq Items /\ Fills \subseteq Machines /\ inq \subseteq Queues /\ gone \subseteq Queues /\ lost \subseteq Queues /\ dropped \subseteq Queues /\ requeued \in BOOLEAN /\ retried \subseteq Queues /\ broken \subseteq Items /\ red \subseteq Items
+  /\ Queues \subseteq Items /\ Retries \subseteq Queues /\ Resumes \subseteq Items /\ Hooked \subseteq Items /\ Adopted \subseteq Items /\ Fills \subseteq Machines /\ inq \subseteq Queues /\ gone \subseteq Queues /\ lost \subseteq Queues /\ dropped \subseteq Queues /\ requeued \in BOOLEAN /\ retried \subseteq Queues /\ broken \subseteq Items /\ red \subseteq Items
   /\ status \in [Items -> {"none", "auto", "review"}]
   /\ badMerge \in BOOLEAN /\ okAtMerge \in [Items -> BOOLEAN]
   /\ thread \subseteq Items /\ pending \subseteq Items /\ twoThreads \in BOOLEAN /\ diedCleared \in BOOLEAN /\ unmarkedCleared \in BOOLEAN /\ refusedRerun \in BOOLEAN
@@ -34,14 +34,14 @@ drops == <<gone, lost, dropped, requeued, retried, broken, red>>
 work == <<pre, unread, up, full, pr, status, stale, merged, inq, drops, badMerge, okAtMerge>>
 history == <<startedHeld, needless, jumped, crowded, endedUnverified, thread, pending, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, idle, cleanedLive>>
 
-Ready(m, i) == i \notin BlockedAuto /\ i \notin Offline /\ q[m][i] = "none" /\ i \in Accepts[m] /\ i \notin held
+Ready(m, i) == i \notin Adopted /\ i \notin BlockedAuto /\ i \notin Offline /\ q[m][i] = "none" /\ i \in Accepts[m] /\ i \notin held
 Stands(i) == i \in dropped /\ (i \notin pre \/ i \notin Retries \/ i \in retried)
 NeedsPerson(i) == (status[i] = "review" \/ i \in Review) /\ i \notin pre
 Needed(i) == i \notin merged /\ i \notin inq /\ i \notin held /\ ~NeedsPerson(i) /\ i \notin Review
   /\ (status[i] = "none" \/ Stands(i) \/ i \in broken)
 First(m, i) == \A j \in Items : Ready(m, j) => Prio[j] <= Prio[i]
 Launch(m, i) == i \notin Offline /\ q[m][i] = "none" /\ i \in Accepts[m] /\ i \notin held /\ First(m, i)
-  /\ i \notin BlockedAuto
+  /\ i \notin BlockedAuto /\ i \notin Adopted
   /\ Busy(m) < Cap
   /\ m \notin full
   /\ ~(i \in Resumes /\ i \in pr)
@@ -57,6 +57,9 @@ Relaunch(m, i) == q[m][i] = "none" /\ i \in Rechecks(m, i) /\ i \notin held /\ i
   /\ UNCHANGED <<held, work, endedUnverified, thread, diedCleared, unmarkedCleared, refusedRerun, idle, cleanedLive>>
 
 Takes(m, i) == q[m][i] \in {"running", "waiting"}
+Adopt(m, i) == i \in Adopted /\ (\A n \in Machines : q[n][i] = "none") /\ Set(m, i, "waiting")
+  /\ pr' = pr \cup {i} /\ stale' = stale \cup {i}
+  /\ UNCHANGED <<held, pre, unread, up, full, status, merged, inq, drops, badMerge, okAtMerge, history>>
 Push(m, i) == Takes(m, i) /\ i \notin NoTree /\ i \notin merged
   /\ pr' = pr \cup {i} /\ status' = [status EXCEPT ![i] = "none"] /\ stale' = stale \cup {i}
   /\ inq' = inq \ {i} /\ gone' = gone \ {i} /\ dropped' = dropped \ {i} /\ retried' = retried \ {i} /\ broken' = broken \ {i} /\ red' = red \ {i}
@@ -132,7 +135,7 @@ TimedOut(m) == {j \in Timeouts : q[m][j] = "waiting" /\ j \in merged /\ j \notin
 Settle(m, i) == q[m][i] = "waiting" /\ i \in merged /\ i \notin idle /\ Set(m, i, "done") /\ i \notin TimedOut(m)
   /\ cleanedLive' = (cleanedLive \/ i \in idle /\ i \in thread)
   /\ UNCHANGED <<held, work, startedHeld, needless, jumped, crowded, endedUnverified, thread, pending, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, idle>>
-Ended(m, i) == i \in Resumes /\ q[m][i] = "waiting" /\ i \notin thread /\ i \notin idle /\ i \in pr
+Ended(m, i) == i \in Resumes /\ i \notin Adopted /\ q[m][i] = "waiting" /\ i \notin thread /\ i \notin idle /\ i \in pr
 Stuck(m, i) == Ended(m, i) /\ i \notin merged /\ i \notin held /\ i \notin inq
   /\ ~NeedsPerson(i) /\ i \notin Review /\ (status[i] = "none" \/ Stands(i) \/ i \in broken)
 Resume(m, i) == Stuck(m, i) /\ Set(m, i, "none") /\ needless' = (needless \/ ~Needed(i))
@@ -165,7 +168,7 @@ Maintain(m, i) == PassMerge(m, i) \/ Dequeue(m, i) \/ Observe(m, i) \/ Settle(m,
 Next ==
   \/ \E m \in Machines, i \in Items :
        Launch(m, i) \/ Relaunch(m, i) \/ Push(m, i) \/ ThreadMerge(m, i) \/ Maintain(m, i) \/ TurnEnd(m, i) \/ Freed(m, i) \/ Die(m, i) \/ Idle(m, i) \/ IdleEnds(m, i) \/ Rerun(m, i) \/ Abort(m, i)
-       \/ Shrink(m, i) \/ Resume(m, i) \/ Unresume(m, i) \/ Unblock(m, i)
+       \/ Adopt(m, i) \/ Shrink(m, i) \/ Resume(m, i) \/ Unresume(m, i) \/ Unblock(m, i)
        \/ Verdict(m, i, "auto") \/ Verdict(m, i, "review") \/ Verdict(m, i, "none")
   \/ \E i \in Items : HumanMerge(i) \/ Hold(i) \/ Unhold(i) \/ Approve(i) \/ Garble(i) \/ Mend(i) \/ Break(i) \/ Redden(i) \/ Started(i) \/ Lost(i)
      \/ Land(i) \/ Drop(i)

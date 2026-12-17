@@ -363,7 +363,7 @@ test("a coding thread reports to the queue but never moves it, and never marks a
 		"gh api repos/acme/app/check-runs -f name=zstack/verified -f head_sha=abc"])
 		blocked(c, inApp);
 	for (const c of ["/pkg/zstack/queue.py release", "queue.py release --hook", "queue.py gate 40 abc", "queue.py list", "queue.py invariants",
-		"queue.py seat verifier", "gh api repos/acme/app/statuses/abc", "gh api repos/acme/app/commits/abc/check-runs", "ls queue.py", "git add queue.py"])
+		"queue.py seat verifier", "queue.py adopt 40", "gh api repos/acme/app/statuses/abc", "gh api repos/acme/app/commits/abc/check-runs", "ls queue.py", "git add queue.py"])
 		allowed(c, inApp);
 	for (const c of ["./queue.py pass", "queue.py verified app-1 40 abc auto",
 		"gh api -X POST repos/acme/app/statuses/abc -f state=success -f context=zstack/verified"])

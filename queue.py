@@ -28,6 +28,9 @@ USAGE = (
     "  queue.py add <id> [--os OS[,OS...]] [--priority N] [--preapproved]\n"
     "                                   auto (default) or one or more of linux, macos, windows\n"
     "                                   a task from the orchestrator; its text on stdin\n"
+    "  queue.py adopt <pr>              the thread that opened a PR outside the queue makes it a waiting item it owns, so the\n"
+    "                                   verifier's verdict can land on it: preapproved when the PR carries a preapproved label,\n"
+    "                                   else it merges once the verifier passes its head as auto, and waits for the owner on review\n"
     "  queue.py approve <id>            the owner preapproves an item already a task, running or waiting: its thread may\n"
     "                                   merge a passed head, and a pass merges its waiting PR once that head may merge, or\n"
     "                                   puts it in the base branch's merge queue when it has one. An item waiting because the\n"
@@ -795,6 +798,27 @@ def add(pol, ident, said, priority, preapproved=False, target="auto"):
     return locked(pol, go)
 
 
+def adopt(pol, pr):
+    live, key = pr_view(pol, pr), f"{pol['merge']['repo'].split('/')[1]}-pr-{pr}"
+    if live["state"] != "OPEN" or live.get("isCrossRepository"):
+        raise Refused(f"PR {pr} is not an open PR from a branch of {pol['merge']['repo']}, so there is nothing to adopt")
+
+    def go(q):
+        thread = os.environ.get(THREAD_VAR) or None
+        if key in q["waiting"] and q["waiting"][key]["thread"] == thread:
+            return {"id": key, "pr": pr, "adopted": "already"}, False
+        if held_pr(q, pr) or key in q["done"]:
+            raise Refused(f"PR {pr} is already an item's, so it is not adopted again")
+        pre = bool({x["name"] for x in live["labels"]} & set(pol["merge"]["preapproved_labels"]))
+        q["waiting"][key] = {"kind": "pr", "n": pr, "pr": pr, "preapproved": pre, "readonly": False, "title": live["title"][:120],
+                             "priority": 0, "at": now(), "thread": thread, "worktree": None}
+        how = "it merges once its head may merge" if pre else \
+            "it merges once the verifier passes its head as auto, and waits for the owner on review"
+        return {"id": key, "pr": pr, "adopted": "preapproved" if pre else "waiting", "say": f"have the verifier record its verdict "
+                f"with `queue.py verified {key} {pr} <head> auto|review|fail`; {how}"}, True
+    return locked(pol, go)
+
+
 def approve(pol, ident):
     def go(q):
         parts = [p for p in ("running", "waiting", "tasks") if ident in q[p]]
@@ -981,7 +1005,7 @@ def run_pass(pol, *, pickup_only=False, admit=None):
 
 
 def pr_view(pol, pr):
-    fields = "state,headRefOid,headRefName,baseRefName,isCrossRepository,labels,number,isDraft,mergeable,statusCheckRollup,closedAt"
+    fields = "state,headRefOid,headRefName,baseRefName,isCrossRepository,labels,number,isDraft,mergeable,statusCheckRollup,closedAt,title"
     rc, out, err = gh("pr", "view", str(pr), "-R", pol["merge"]["repo"], "--json", fields)
     if rc:
         raise Refused(f"cannot read PR {pr}: {err}")
@@ -1395,7 +1419,7 @@ RED = ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP
 
 
 def needs(pol, it, v, live):
-    if it["readonly"] or it["kind"] == "review" and it["pr"] == it["n"] or live.get("isCrossRepository"):
+    if it["readonly"] or it["kind"] == "pr" or it["kind"] == "review" and it["pr"] == it["n"] or live.get("isCrossRepository"):
         return []
     if held(pol, it, live) or live.get("isDraft"):
         return []
@@ -1601,18 +1625,19 @@ def release(pol, ident=None, hook=False, died=False):
     thread = os.environ.get(THREAD_VAR)
 
     def go(q):
-        key = ident or next((k for k, v in turns(q) if thread and v["thread"] == thread), None)
+        mine = [*turns(q), *((k, v) for k, v in q["waiting"].items() if v["kind"] == "pr")]
+        key = ident or next((k for k, v in mine if thread and v["thread"] == thread), None)
         was = "running" if key in q["running"] else "waiting" if key in q["waiting"] else None
         if not was:
             if ident:
                 raise Refused(f"{ident} is not running or waiting on its PR")
             return {"released": None}, False
         it = q[was][key]
-        held_back = unverified(pol, q, dict(it)) if hook and (was == "running" or it.get("idle")) else None
+        held_back = unverified(pol, q, dict(it)) if hook and (was == "running" or it.get("idle") or it["kind"] == "pr") else None
         if held_back:
             return Unfinished(held_back), False
         if not ident and was == "waiting":
-            if died:
+            if died and it["kind"] != "pr":
                 it["died"] = True
             return {"released": None}, died
         state, why = outcome(pol, q, key, died=died)
@@ -1924,6 +1949,8 @@ def queue_command(pol, argv, stdin):
         return maintain(pol)
     if argv in (["pass"], ["pickup"]):
         return run_pass(pol, pickup_only=argv == ["pickup"])
+    if len(argv) == 2 and argv[0] == "adopt" and argv[1].isdigit():
+        return adopt(pol, int(argv[1]))
     if len(argv) == 2 and argv[0] == "approve":
         return approve(pol, argv[1])
     if len(argv) == 5 and argv[0] == "verified" and argv[2].isdigit() and re.fullmatch(SHA, argv[3]) and argv[4] in ("auto", "review", "fail"):

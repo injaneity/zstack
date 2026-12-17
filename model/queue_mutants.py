@@ -221,6 +221,13 @@ M = [
         "ATurnEndsVerified",
     ),
     (
+        "adopt-an-owned-pr",
+        "a PR an item already holds is adopted again, so two machines hold it",
+        [('/\\ (\\A n \\in Machines : q[n][i] = "none") /\\ Set(m, i, "waiting")', '/\\ Set(m, i, "waiting")')],
+        "OneMachinePerItem",
+        ("  Adopted = {}", '  Adopted = {"i2"}'),
+    ),
+    (
         "end-a-turn-outside-a-configured-repo",
         "a thread's worktree is not a clone of its configured repo, so its turn-end hook never runs",
         [("InScope == Items", "InScope == {}")],
