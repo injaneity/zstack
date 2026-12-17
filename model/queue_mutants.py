@@ -311,7 +311,8 @@ M = [
     (
         "resume-a-red-passed-head",
         "a waiting PR whose head the verifier passed, and whose only need is a red ci-gate, goes back to tasks once its thread has ended",
-        [(r'Stuck(m, i) == Ended(m, i) /\ Eligible(i)', r'Stuck(m, i) == Ended(m, i) /\ (Eligible(i) \/ (i \in red /\ status[i] = "auto" /\ i \notin merged /\ i \notin inq /\ i \notin held))')],
+        [(r'Stuck(m, i) == Ended(m, i) /\ Eligible(i)',
+          r'Stuck(m, i) == Ended(m, i) /\ (Eligible(i) \/ (i \in red /\ status[i] = "auto" /\ i \notin merged /\ i \notin inq /\ i \notin held))')],
         "AResumedThreadIsNeeded",
         RESUMES,
     ),

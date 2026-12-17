@@ -872,7 +872,8 @@ def step(pol, *, include_waiting=True, admit=None):
         q["done"] = [d for d in q["done"] if d not in gone]
         if up:
             q["running"][up["id"]] = {**{k: up[k] for k in ("kind", "n", "preapproved", "readonly", "title", "priority")},
-                                      **{k: up[k] for k in ("os", "dropped", "seen", "queued", "requeued", "kept", "followup", "followup_head") if k in up},
+                                      **{k: up[k] for k in ("os", "dropped", "seen", "queued", "requeued", "kept", "followup", "followup_head")
+                                         if k in up},
                                       "thread": None, "worktree": None, "pr": up.get("pr"), "at": now(ms=True), "logged": True}
             if up["kind"] == "task":
                 q["running"][up["id"]]["task"] = q["tasks"][up["id"]]
