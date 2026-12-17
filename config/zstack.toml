@@ -1,6 +1,6 @@
 # One config file for one machine and every repo it works on.
 # Point ZSTACK_CONFIG at your own copy (a file path or a folder containing zstack.toml).
-# Anything outside [repos] is untouched by zstack, and each hook runs only when enabled under [hooks].
+# Anything outside [repos] is untouched by zstack.
 schema = 1
 
 # Provider, model, and optional effort ("low", "medium", "high") for each role.
@@ -11,14 +11,6 @@ main = { provider = "claudeAgent", model = "claude-opus-5-5" }
 designer = { provider = "codex", model = "gpt-6.1-terra" }
 coding = { provider = "codex", model = "gpt-6.1-terra" }
 verifier = { provider = "codex", model = "gpt-6.1-terra" }
-
-# Hooks are opt-in: omit this section or set a hook to false to turn it off.
-# Individual repos may override any key under [repos."owner/name".hooks].
-[hooks]
-invariants = true
-warm = true
-guard = true
-release = true
 
 [run]
 idle_min = 150
@@ -69,26 +61,24 @@ outside = "salvage"
 [[repos."acme/app".invariant]]
 id = "patent"
 text = '''A change whose diff touches {patent.held_words:or} is never pushed to public `{merge.repo}`; it goes to the private repo `{patent.private_repo}`. The pre-push hook makes that choice: if it says "patent hold", follow its message and never retry or push elsewhere. This decides only where a change is pushed, so work on {patent.held_words:and} normally.'''
-enforced = "the clone's pre-push hook, `queue.py pre-push`; the guard refuses `--no-verify`"
+enforced = "the clone's pre-push hook, `queue.py pre-push`"
 test = "tests/test_patent_push.py"
 
 [[repos."acme/app".invariant]]
 id = "text"
 text = '''PR titles use Conventional Commit syntax. Commit messages, PR titles and PR bodies name no model, agent or tool, with no `Co-authored-by` trailer or "Generated with" line for one, and no local machine paths.'''
-enforced = "the guard, on `gh pr create` and `gh pr edit`; the pre-push hook, for trailers"
-test = "tests/rule-guard.test.ts"
-
-[[repos."acme/app".invariant]]
-id = "issue-close"
-text = '''A `{merge.repo}` issue is closed by hand only when one of our merged PRs fixed it, with a comment naming that PR: `gh issue close <n> -R {merge.repo} --comment "Fixed by #<pr>."`.'''
-enforced = "the guard"
-test = "tests/rule-guard.test.ts"
+enforced = "the clone's pre-push hook refuses tool trailers on commits"
+test = "tests/test_patent_push.py::test_a_push_whose_commit_carries_a_tool_trailer_is_refused_with_the_reason"
 
 [[repos."acme/app".invariant]]
 id = "teammates"
 text = '''A PR or issue by {people.review_only:or} gets a first review and nothing else: its review thread pushes nothing and posts nothing, and puts every comment for the author in its report.'''
-enforced = "the queue marks that review read-only, and the guard refuses every push and every GitHub write from its thread while the item is running or waiting"
-test = "tests/rule-guard.test.ts"
+enforced = "the queue marks that review read-only in its task and state"
+test = "tests/test_queue.py"
+
+[[repos."acme/app".guidance]]
+id = "issue-close"
+text = '''A `{merge.repo}` issue is closed by hand only when one of our merged PRs fixed it, with a comment naming that PR: `gh issue close <n> -R {merge.repo} --comment "Fixed by #<pr>."`.'''
 
 [[repos."acme/app".guidance]]
 id = "text-titles"

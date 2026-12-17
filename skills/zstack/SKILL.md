@@ -18,7 +18,7 @@ A drop-in structured workflow for configured repos, whether started manually or 
 
 ## Invariants
 
-The invariants live in `config/invariants.toml` in the zstack package plus the repo's `[[repos."<owner>/<name>".invariant]]` entries in `zstack.toml`, and nowhere else. When the `invariants` hook is enabled, `queue.py invariants` puts them in your context at session start. When the `guard` hook is enabled, it refuses calls that would break one. Judgment guidance comes in your brief. Prose names config keys and never restates their values.
+The invariants live in `config/invariants.toml` in the zstack package plus the repo's `[[repos."<owner>/<name>".invariant]]` entries in `zstack.toml`, and nowhere else. `queue.py` injects them directly into the brief of every launched thread (regardless of provider) and enforces them at the queue (`queue.py gate`, `queue.py verified`, `queue.py pass`) and git (`hooks/pre-push`) boundaries. Prose names config keys and never restates their values.
 
 ## Work
 

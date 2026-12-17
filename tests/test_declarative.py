@@ -63,7 +63,7 @@ class Invariants(unittest.TestCase):
         self.assertNotIn(INV["guidance"][0]["text"], md)
         self.assertEqual([r["id"] for r in INV["stack"]],
                          ["merge-verified", "held", "turn-ends-verified", "one-thread", "one-launch", "warm", "own-controls", "publish"])
-        self.assertEqual([r["id"] for r in INV["repo"]], ["patent", "text", "issue-close", "teammates"])
+        self.assertEqual([r["id"] for r in INV["repo"]], ["patent", "text", "teammates"])
         self.assertIn("`config/invariants.toml`", (PKG / "skills" / "zstack" / "SKILL.md").read_text())
 
     def test_every_invariant_names_where_it_is_enforced_and_a_test_that_exists(self):
@@ -164,20 +164,14 @@ class NoRestatedValues(unittest.TestCase):
 
 class Harness(unittest.TestCase):
     CLAUDE = re.compile(r"CLAUDE_PLUGIN_ROOT|tool_name|tool_input")
-    CLAUDE_ADAPTERS = ("hooks/hooks.json", "hooks/guard.ts", ".claude-plugin/")
 
-    def test_only_an_adapter_names_its_harness(self):
+    def test_no_file_names_a_claude_plugin_hook(self):
         wrong = []
-        for f in tracked("queue.py", "hooks/*", "config/*", ".claude-plugin/*"):
+        for f in tracked("queue.py", "hooks/*", "config/*"):
             text = (PKG / f).read_text()
-            if self.CLAUDE.search(text) and not f.startswith(self.CLAUDE_ADAPTERS):
-                wrong.append(f"{f} names Claude Code's hook input, and is not a Claude Code adapter")
+            if self.CLAUDE.search(text):
+                wrong.append(f"{f} names Claude Code's hook input")
         self.assertEqual(wrong, [])
-
-    def test_the_guard_adapter_calls_the_one_guard(self):
-        text = (PKG / "hooks/guard.ts").read_text()
-        self.assertRegex(text, r'from "\./host\.ts"')
-        self.assertNotIn("checkBash", text)
 
 
 class Parts(unittest.TestCase):
@@ -185,15 +179,9 @@ class Parts(unittest.TestCase):
                         r"|patent_push|wake\.py")
 
     def test_the_code_names_no_file_that_is_gone(self):
-        wrong = [f"{f}: {m.group(0)}" for f in tracked("queue.py", "hooks/*", ".claude-plugin/*")
+        wrong = [f"{f}: {m.group(0)}" for f in tracked("queue.py", "hooks/*")
                  for m in self.OTHERS.finditer((PKG / f).read_text())]
         self.assertEqual(wrong, [], "the queue, the config, the holds file and the wake are all queue.py")
-
-    def test_the_plugin_manifest_loads_only_the_stack(self):
-        plugin = json.loads((PKG / ".claude-plugin" / "plugin.json").read_text())
-        self.assertEqual(set(plugin), {"name", "version", "description"})
-        hooks = (PKG / "hooks" / "hooks.json").read_text()
-        self.assertEqual(sorted(set(re.findall(r"CLAUDE_PLUGIN_ROOT\}/([\w./-]+)", hooks))), ["hooks/guard.ts", "queue.py"])
 
     def test_the_check_catches_a_file_that_names_one(self):
         for gone in ('path.join(PKG, "bin/queue")', "services/wake.py", "bin/policy dump", "extensions/rule-guard/host.ts"):
@@ -206,7 +194,7 @@ class NoVerifiedComment(unittest.TestCase):
         rx = re.compile(r"(?<!queue\.py )verified <|verified comment|verified-comment|`verified <sha>`|post (the|its) verdict on the PR", re.I)
         rendered = policy.render(INV)
         hits = [f"config/invariants.toml: {m.group(0)}" for m in rx.finditer(rendered)]
-        for f in [*prose(), "README.md", "hooks/README.md"]:
+        for f in [*prose(), "README.md"]:
             hits += [f"{f}: {m.group(0)}" for m in rx.finditer((PKG / f).read_text())]
         self.assertEqual(hits, [])
         self.assertIn("queue.py verified", next(r["text"] for r in INV["stack"] if r["id"] == "turn-ends-verified"))

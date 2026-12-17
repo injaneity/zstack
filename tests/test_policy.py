@@ -45,12 +45,10 @@ class Policy(unittest.TestCase):
         self.assertEqual(self.run_("get", "merge.gate_check").stdout, "ci-gate\n")
         self.assertEqual(json.loads(self.run_("get", "models.verifier").stdout), {"provider": "codex", "model": "gpt-6.1-terra"})
         self.assertEqual(json.loads(self.run_("get", "models.designer").stdout), {"provider": "codex", "model": "gpt-6.1-terra"})
-        self.assertEqual(json.loads(self.run_("get", "hooks").stdout),
-                         {"invariants": True, "warm": True, "guard": True, "release": True})
         dump = json.loads(self.run_("dump").stdout)
         cfg = tomllib.loads(SHIPPED)
         project = cfg["repos"]["acme/app"]
-        self.assertEqual({k: dump[k] for k in ("models", "run", "wake", "hooks")}, {k: cfg[k] for k in ("models", "run", "wake", "hooks")})
+        self.assertEqual({k: dump[k] for k in ("models", "run", "wake")}, {k: cfg[k] for k in ("models", "run", "wake")})
         self.assertEqual({k: dump[k] for k in ("people", "patent", "issues", "review")},
                          {k: project[k] for k in ("people", "patent", "issues", "review")})
         self.assertEqual(dump["merge"], {"repo": "acme/app", **project["merge"]})
@@ -59,37 +57,6 @@ class Policy(unittest.TestCase):
                                         "all_labels": []})
         self.env["ONIGIRI_ROOT"] = "/somewhere/else/"
         self.assertEqual(self.run_("get", "host.root").stdout, "/somewhere/else\n")
-
-    def test_here_names_the_repo_and_respects_declarative_hooks(self):
-        def at(url, *args, **env):
-            d = Path(tempfile.mkdtemp(dir=self.pkg))
-            subprocess.run(["git", "init", "-q", str(d)], check=True)
-            if url:
-                subprocess.run(["git", "-C", str(d), "remote", "add", "origin", url], check=True)
-            p = subprocess.run([str(self.pkg / "queue.py"), "here", *args],
-                               capture_output=True, text=True, env={**self.env, **env}, cwd=d, timeout=60)
-            return p.returncode, p.stdout
-        self.assertEqual(at("git@github.com:Acme/App.git"), (0, "acme/app\n"))
-        self.assertEqual(at("https://github.com/acme/app"), (0, "acme/app\n"))
-        self.assertEqual(at("git@github.com:acme/other.git"), (4, ""))
-        self.assertEqual(at(None), (4, ""))
-        self.assertEqual(at(None, ZSTACK_REPO="acme/app"), (0, "acme/app\n"))
-        self.assertEqual(at("git@github.com:acme/app.git", "--hook", "guard"), (0, "acme/app\n"))
-        self.edit("guard = true", "guard = false")
-        self.assertEqual(at("git@github.com:acme/app.git", "--hook", "guard"), (4, ""))
-        self.assertEqual(at("git@github.com:acme/app.git", "--hook", "warm"), (0, "acme/app\n"))
-        self.edit("[hooks]\ninvariants = true\nwarm = true\nguard = true\nrelease = true\n", "")
-        self.assertEqual(at("git@github.com:acme/app.git", "--hook", "guard"), (4, ""))
-        self.assertEqual(at("git@github.com:acme/app.git", "--hook", "invariants"), (4, ""))
-        self.assertEqual(at("git@github.com:acme/app.git"), (0, "acme/app\n"))
-        self.env["ZSTACK_CONFIG"] = str(self.pkg / "missing.toml")
-        self.assertEqual(at("git@github.com:acme/app.git")[0], 1)
-
-    def test_per_repo_hooks_override_top_level(self):
-        self.edit("[hooks]\ninvariants = true\nwarm = true\nguard = true\nrelease = true\n",
-                  '[hooks]\nguard = false\nwarm = true\n\n[repos."acme/app".hooks]\nguard = true\nwarm = false\n')
-        hooks = json.loads(self.run_("get", "hooks").stdout)
-        self.assertEqual(hooks, {"invariants": False, "warm": False, "guard": True, "release": False})
 
     def test_other_labels_prevents_taking_another_machines_items_and_refuses_overlap(self):
         self.edit("labels = []\nunlabelled = true", 'labels = ["mac"]\nother_labels = ["linux"]\nunlabelled = true')
@@ -241,8 +208,6 @@ class Policy(unittest.TestCase):
             ("verifier = {", "verifer = {", "unknown key models.verifer"),
             ('main = { provider = "claudeAgent", model = "claude-opus-5-5" }\n', "", "missing models.main"),
             ('coding = {', 'explorer = { provider = "codex", model = "gpt-6.1-terra" }\ncoding = {', "unknown key models.explorer"),
-            ("guard = true", 'guard = "yes"', "hooks.guard must be true or false"),
-            ("guard = true", "guard = true\nlint = true", "unknown key hooks.lint"),
             ('t3 = "t3"\n', "", "missing run.t3"),
             ('t3 = "t3"', 't3 = ""', "run.t3 must be the T3 Code command"),
             ("lost_min = 15\n", "", "missing run.lost_min"),

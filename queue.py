@@ -54,13 +54,11 @@ USAGE = (
     "  queue.py seats                   every role\n"
     "  queue.py get <key>               one config value by dotted key (`merge.repo`): a string or number as is, else JSON\n"
     "  queue.py dump                    the merged config as JSON\n"
-    "  queue.py here [--hook <name>]    the repo this directory is a clone of, when this machine works on it (or ZSTACK_REPO)\n"
-    "                                   and any named hook is enabled; exits 4 anywhere else, where the hooks do nothing\n"
     "  queue.py invariants [<id>...]    the invariants as markdown, as a thread reads them; ids name single ones\n"
-    "  queue.py warm                    in a new worktree of the clone: share what git ignores in the clone, copy-on-write,\n"
+    "  queue.py warm [<dir>]            in a new worktree of the clone: share what git ignores in the clone, copy-on-write,\n"
     "                                   and say what\n"
     "The machine:\n"
-    "  queue.py update                  bring this checkout to origin/main, and the installed plugin with it\n"
+    "  queue.py update                  bring this checkout to origin/main\n"
     "  queue.py pre-push <remote> <url> the clone's pre-push hook: the repo's publishing invariants"
 )
 try:
@@ -119,13 +117,11 @@ def line_with(key):
     return (lambda v: text(v) and v.count(key) == 1 and "{" not in v.replace(key, ""), f"one line with {key} once and no other placeholder")
 
 
-HOOK_NAMES = ("invariants", "warm", "guard", "release")
 ROLES = ("main", "designer", "coding", "verifier")
 START_SECONDS = 120
 SEAT = (seat, "a {provider, model} table with optional effort (low, medium, high)")
 PATHISH = (lambda v: text(v) and v.startswith(("/", "~/")), "a path from / or ~/")
 BOOL = (lambda v: type(v) is bool, "true or false")
-HOOKS = {name: BOOL for name in HOOK_NAMES}
 MACHINE = {
     "models": {role: SEAT for role in ROLES},
     "run": {"idle_min": (pos_int, "a positive integer"), "threads": (pos_int, "a positive integer"),
@@ -184,24 +180,10 @@ def table(name, sec, spec):
             raise Refused(f"{name}.{k} must be {want}, not {sec[k]!r}")
 
 
-def validate_hooks(where, sec):
-    if sec is None:
-        return {}
-    if not isinstance(sec, dict):
-        raise Refused(f"{where} must be a table")
-    for k in sec.keys() - HOOKS.keys():
-        raise Refused(f"unknown key {where}.{k}")
-    for k, v in sec.items():
-        check, want = HOOKS[k]
-        if not check(v):
-            raise Refused(f"{where}.{k} must be {want}, not {v!r}")
-    return sec
-
-
 def validate_repo(name, data):
     if not isinstance(data, dict):
         raise Refused(f"repos.{name} must be an owner/name table")
-    allowed = set(PLACE) | set(REPO) | {"other_labels", "hooks", "invariant", "guidance"}
+    allowed = set(PLACE) | set(REPO) | {"other_labels", "invariant", "guidance"}
     for k in data.keys() - allowed:
         raise Refused(f"unknown key {name}.{k}")
     table(f'repos."{name}"', {k: v for k, v in data.items() if k in PLACE}, PLACE)
@@ -210,8 +192,6 @@ def validate_repo(name, data):
             raise Refused(f'repos."{name}".other_labels must be a list of distinct label names, not {data["other_labels"]!r}')
         if both := sorted(set(data["labels"]) & set(data["other_labels"])):
             raise Refused(f'repos."{name}".other_labels overlaps labels on {both[0]}, so two machines would take one item')
-    if "hooks" in data:
-        validate_hooks(f'repos."{name}".hooks', data["hooks"])
     for sec_name, spec in REPO.items():
         sec = data.get(sec_name)
         if sec is None and sec_name == "patent":
@@ -228,9 +208,7 @@ def validate_repo(name, data):
 
 
 def validate_config(data):
-    sections("config", data, MACHINE, extra=("repos", "hooks"))
-    if "hooks" in data:
-        validate_hooks("hooks", data["hooks"])
+    sections("config", data, MACHINE, extra=("repos",))
     places = data.get("repos")
     if not isinstance(places, dict) or not places:
         raise Refused("[repos] is missing or empty: this machine works on no repo")
@@ -239,10 +217,6 @@ def validate_config(data):
             raise Refused(f"repos.{name} must be an owner/name table")
         validate_repo(name, place)
     return data
-
-
-def hooks_for(data, place):
-    return {k: place.get("hooks", {}).get(k, data.get("hooks", {}).get(k, False)) for k in HOOK_NAMES}
 
 
 def read_toml(path):
@@ -276,21 +250,6 @@ def pick(here, want=None):
     raise Refused(f"this machine works on {', '.join(here)}; set ZSTACK_REPO or run from one of their clones")
 
 
-def here(hook=None):
-    if hook is not None and hook not in HOOK_NAMES:
-        raise Refused(f"unknown hook {hook!r} (expected one of {', '.join(HOOK_NAMES)})")
-    data = validate_config(read_toml(CONFIG))
-    mine = list(data["repos"])
-    by, want = {x.lower(): x for x in mine}, os.environ.get("ZSTACK_REPO") or origin()
-    if want and want.lower() in by:
-        name = by[want.lower()]
-        if hook is not None and not hooks_for(data, data["repos"][name])[hook]:
-            return 4
-        return print(name) or 0
-    print(f"queue: {os.getcwd()} is not a clone of a repo this machine works on ({', '.join(mine)})", file=sys.stderr)
-    return 4
-
-
 def load(want=None):
     data = validate_config(read_toml(CONFIG))
     known = sorted(data["repos"])
@@ -298,7 +257,7 @@ def load(want=None):
     place = data["repos"][name]
     root = (os.environ.get("ONIGIRI_ROOT") or place["root"]).rstrip("/")
     other = place.get("other_labels", [])
-    return {"schema": 1, **{k: data[k] for k in MACHINE}, "hooks": hooks_for(data, place),
+    return {"schema": 1, **{k: data[k] for k in MACHINE},
             **{k: place[k] for k in REPO if k in place},
             "merge": {"repo": name, **place["merge"]}, "repos": known,
             "host": {"clone": place["clone"], "root": root, "repos": list(data["repos"]),
@@ -421,19 +380,15 @@ def config_command(argv):
             invariants(want=name)
             clone = os.path.expanduser(load(name)["host"]["clone"])
             if os.path.isdir(clone) and (origin(clone) or "").lower() != name.lower():
-                raise Refused(f"{clone} is not a clone of {name}: its origin must be that repo, or its threads' hooks do not run")
+                raise Refused(f"{clone} is not a clone of {name}: its origin must match the configured repo")
             who = subprocess.run(["git", "-C", clone, "config", "--get", "user.email"], capture_output=True, text=True).stdout
             if os.path.isdir(clone) and not who.strip():
                 raise Refused(f"{clone} has no git user.email, so a commit there carries this machine's address: set one the forge knows")
         return print(f"queue: {CONFIG} is valid for {', '.join(every)}") or 0
-    if argv == ["here"]:
-        return here()
-    if len(argv) == 3 and argv[:2] == ["here", "--hook"]:
-        return here(argv[2])
     if argv[:1] == ["invariants"]:
         return print(render(invariants(), argv[1:]), end="") or 0
-    if argv == ["warm"]:
-        return print("".join(f"zstack: {x}\n" for x in warm(load())), end="") or 0
+    if argv[:1] == ["warm"] and len(argv) <= 2:
+        return print("".join(f"zstack: {x}\n" for x in warm(load(), argv[1] if len(argv) == 2 else ".")), end="") or 0
     if argv == ["dump"]:
         return print(json.dumps(load())) or 0
     if len(argv) == 2 and argv[0] == "seat":
@@ -480,11 +435,11 @@ def points_back(src):
     return any(os.path.lexists(os.path.join(d, mark)) for d in (src, *inner) for mark in ("pyvenv.cfg", ".git"))
 
 
-def warm(pol):
+def warm(pol, where="."):
     def paths(where, *args, stdin=None):
         p = subprocess.run(["git", "-C", where, *args], capture_output=True, input=stdin)
         return [os.fsdecode(x).rstrip("/") for x in p.stdout.split(b"\0") if x]
-    (top, common, sparse), (clone, its, _) = git_dirs("."), git_dirs(os.path.expanduser(pol["host"]["clone"]))
+    (top, common, sparse), (clone, its, _) = git_dirs(where), git_dirs(os.path.expanduser(pol["host"]["clone"]))
     if not top or top == clone or common != its:
         return []
     restored = restore(top, sparse)
@@ -824,12 +779,16 @@ BRIEF = """# {id}
 
 repo: a worktree of `{clone}`
 
-Follow the zstack skill and the invariants, which are already in your context. Nothing enforces these, so they are yours to judge:
+Follow the zstack skill and these invariants:
+
+{rules}
+
+Judgment guidance:
 {guidance}
 
 When your PR is open and you believe it is done, have the verifier check its head, and wait for its answer inside this turn: do not end your turn while it runs. Put this line in its brief with the PR number and the full head sha filled in: `{env} {queue} verified {id} <pr number> <head sha> auto`, `review` or `fail`. The verifier runs it as its last step, with those variables, since its session may not have yours; you never do.
-The queue answers that command with what it recorded and one line under `say`, and the verifier gives you both. That line decides what you do, whatever else the verifier wrote: fix the findings, push and have the new head checked; or merge with the command it names, waiting first for the checks it names; or do not merge, for the reason it gives. The guard lets the merge through only when the queue would; when it refuses, read its reason, and do not try another way. When you think the change needs a person whatever the queue says, do not merge: say why in your report.
-When your turn ends, the queue frees your slot and tells the orchestrator what happened, so finish everything before you stop. A turn that tries to end while your open PR's head has no verdict is sent back to get one.
+The queue answers that command with what it recorded and one line under `say`, and the verifier gives you both. That line decides what you do, whatever else the verifier wrote: fix the findings, push and have the new head checked; or verify `{env} {queue} gate <pr number> <head sha>` exits 0 and merge with the command it names, waiting first for the checks it names; or do not merge, for the reason it gives. When you think the change needs a person whatever the queue says, do not merge: say why in your report.
+When your turn ends, the queue frees your slot and tells the orchestrator what happened, so finish everything before you stop.
 A turn that ends with no PR sends this item back to tasks to run again, unless the pre-push hook refused your push, which leaves it waiting for the owner, or you mark it complete first with `{env} {queue} complete {id}`. Run that only once the deliverable exists, such as the answer in your final report or the file the task asks for, never while work it waits on still runs.
 
 End with a final report: the PR URLs, then
@@ -840,7 +799,9 @@ questions:
 
 def brief(pol, it):
     env = {"ZSTACK_CONFIG": CONFIG, "ZSTACK_REPO": pol["merge"]["repo"]}
-    said = "\n".join(f"- {r['text']}" for r in invariants(want=pol["merge"]["repo"])["guidance"])
+    inv = invariants(want=pol["merge"]["repo"])
+    rules = render(inv).rstrip()
+    said = "\n".join(f"- {r['text']}" for r in inv["guidance"])
     systems = required(it)
     available = routes(pol)
     plan = ""
@@ -852,7 +813,7 @@ def brief(pol, it):
         plan = ("Choose the operating systems this task requires. Report any unavailable targets. Available in this thread:\n"
                 + "\n".join(f"- {name}: {how}" for name, how in available.items()) + "\n\n")
     return BRIEF.format(id=it["id"], task=plan + it["task"], clone=pol["host"]["clone"], queue=os.path.join(PKG, "queue.py"),
-                        guidance=said, env=" ".join(f"{k}={shlex.quote(v)}" for k, v in env.items() if v))
+                        rules=rules, guidance=said, env=" ".join(f"{k}={shlex.quote(v)}" for k, v in env.items() if v))
 
 
 DEAD = ("completed", "failed", "interrupted", "cancelled")
@@ -883,7 +844,13 @@ def launch(pol, up):
     if not isinstance(got, dict):
         raise Refused(f"no thread started for {up['id']}: {got}")
     seen = t3(pol, "show", got["threadId"], "--messages", "0")
-    return got["threadId"], seen["thread"]["worktreePath"] if isinstance(seen, dict) else None
+    worktree = seen["thread"]["worktreePath"] if isinstance(seen, dict) else None
+    if worktree and os.path.isdir(worktree):
+        try:
+            warm(pol, worktree)
+        except (OSError, Refused):
+            pass
+    return got["threadId"], worktree
 
 
 def step(pol, *, include_waiting=True, admit=None):
@@ -1671,19 +1638,6 @@ def settle(pol, q):
     return cleared, kept
 
 
-def plugin(head, out):
-    known, home = os.path.expanduser("~/.claude/plugins/installed_plugins.json"), os.path.expanduser("~/.claude/plugins/known_marketplaces.json")
-    installed = read_text(known) or ""
-    if not shutil.which("claude") or '"zstack@zstack"' not in installed:
-        return
-    if f'"installLocation": "{PKG}"' not in (read_text(home) or "") or f'"gitCommitSha": "{head}"' in installed:
-        return
-    subprocess.run(["claude", "plugin", "marketplace", "update", "zstack"], capture_output=True)
-    ok = subprocess.run(["claude", "plugin", "update", "zstack@zstack"], capture_output=True).returncode == 0
-    print("zstack: plugin updated; new threads load it" if ok else
-          "zstack: the plugin did not update, so threads still run the old hooks: run claude plugin update zstack@zstack", file=out)
-
-
 def update(out=sys.stdout):
     def g(*args):
         p = subprocess.run(["git", "-C", PKG, *args], capture_output=True, text=True, env=NO_GIT_ENV)
@@ -1711,7 +1665,6 @@ def update(out=sys.stdout):
         die(f"git merge --ff-only origin/main failed in {PKG}")
     else:
         print(f"zstack: {old} -> {new}", file=out)
-    plugin(new, out)
     return 0
 
 
