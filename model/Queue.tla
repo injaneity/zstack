@@ -129,7 +129,7 @@ Rerun(m, i) == IdleOver(m, i) /\ idle' = idle \ {i} /\ (IF i \in pr THEN UNCHANG
   /\ UNCHANGED <<held, work, startedHeld, needless, jumped, crowded, endedUnverified, thread, pending, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, cleanedLive, followup, repeated>>
 Started(i) == i \in pending /\ pending' = pending \ {i} /\ thread' = thread \cup {i}
   /\ repeated' = (repeated \/ (i \in pr /\ i \in followup))
-  /\ followup' = (IF i \in pr THEN followup \cup {i} ELSE followup)
+  /\ followup' = (IF i \in Resumes /\ i \in pr THEN followup \cup {i} ELSE followup)
   /\ UNCHANGED <<q, held, work, startedHeld, needless, jumped, crowded, endedUnverified, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, idle, cleanedLive>>
 Lost(i) == i \in pending /\ pending' = pending \ {i}
   /\ UNCHANGED <<q, held, work, startedHeld, needless, jumped, crowded, endedUnverified, thread, twoThreads, diedCleared, unmarkedCleared, refusedRerun, launchedFull, idle, cleanedLive, followup, repeated>>
