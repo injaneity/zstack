@@ -91,6 +91,24 @@ class Policy(unittest.TestCase):
         hooks = json.loads(self.run_("get", "hooks").stdout)
         self.assertEqual(hooks, {"invariants": False, "warm": False, "guard": True, "release": False})
 
+    def test_other_labels_prevents_taking_another_machines_items_and_refuses_overlap(self):
+        self.edit("labels = []\nunlabelled = true", 'labels = ["mac"]\nother_labels = ["linux"]\nunlabelled = true')
+        dump = json.loads(self.run_("dump").stdout)
+        self.assertEqual(dump["host"]["all_labels"], ["linux", "mac"])
+        code = ("import importlib.util, sys; s = importlib.util.spec_from_file_location('q', sys.argv[1]); "
+                "q = importlib.util.module_from_spec(s); s.loader.exec_module(q); pol = q.load(); "
+                "print(q.takes(['mac'], pol['host']), q.takes(['linux'], pol['host']), q.takes([], pol['host']))")
+        r = subprocess.run([sys.executable, "-c", code, str(self.pkg / "queue.py")], capture_output=True, text=True, env=self.env, timeout=60)
+        self.assertEqual((r.returncode, r.stdout), (0, "True False True\n"), r.stderr)
+        self.edit("labels = []\nunlabelled = true", 'labels = ["mac", "arm"]\nother_labels = ["arm"]\nunlabelled = true')
+        r = self.run_("check")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("other_labels overlaps labels on arm", r.stderr)
+        self.edit("labels = []\nunlabelled = true", 'labels = ["mac"]\nother_labels = ["x", "x"]\nunlabelled = true')
+        r = self.run_("check")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("other_labels must be a list of distinct label names", r.stderr)
+
     def test_effort_belongs_to_one_seat(self):
         self.assertEqual(self.run_("seat", "designer").stdout, "codex gpt-6.1-terra\n")
         for level in ("low", "medium", "high"):
