@@ -48,14 +48,14 @@ USAGE = (
     "                                   as done instead of sending it back to tasks\n"
     "  queue.py list                    what this machine holds: running, waiting, tasks, verdicts, done\n"
     "The config:\n"
-    "  queue.py check                   parse and validate the machine file, each repo it works on and the invariants\n"
-    '  queue.py seat <role>[:<n>]       "<provider> <model> [effort]" for a role from [models]; a role with several seats needs :<n>\n'
-    "  queue.py targets                 T3 delegate targets by seat as JSON\n"
-    "  queue.py seats                   every role and seat\n"
+    "  queue.py check                   parse and validate the config file, each repo it works on and the invariants\n"
+    '  queue.py seat <role>             "<provider> <model> [effort]" for a role from [models]\n'
+    "  queue.py targets                 T3 delegate targets by role as JSON\n"
+    "  queue.py seats                   every role\n"
     "  queue.py get <key>               one config value by dotted key (`merge.repo`): a string or number as is, else JSON\n"
     "  queue.py dump                    the merged config as JSON\n"
-    "  queue.py here                    the repo this directory is a clone of, when this machine works on it (or ZSTACK_REPO);\n"
-    "                                   exits 4 anywhere else, where the session hooks do nothing\n"
+    "  queue.py here [--hook <name>]    the repo this directory is a clone of, when this machine works on it (or ZSTACK_REPO)\n"
+    "                                   and any named hook is enabled; exits 4 anywhere else, where the hooks do nothing\n"
     "  queue.py invariants [<id>...]    the invariants as markdown, as a thread reads them; ids name single ones\n"
     "  queue.py warm                    in a new worktree of the clone: share what git ignores in the clone, copy-on-write,\n"
     "                                   and say what\n"
@@ -68,7 +68,8 @@ try:
 except ModuleNotFoundError:
     sys.path.insert(0, os.path.join(PKG, "vendor"))
     import tomli as tomllib
-CONFIG = os.path.abspath(os.environ.get("ZSTACK_CONFIG") or os.path.join(PKG, "config"))
+RAW_CONFIG = os.path.abspath(os.path.expanduser(os.environ.get("ZSTACK_CONFIG") or os.path.join(PKG, "config", "zstack.toml")))
+CONFIG = os.path.join(RAW_CONFIG, "zstack.toml") if os.path.isdir(RAW_CONFIG) else RAW_CONFIG
 INVARIANTS = os.path.join(PKG, "config", "invariants.toml")
 THREAD_VAR = "T3CODE_THREAD_ID"
 ID = r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}"
@@ -114,19 +115,19 @@ def repo(v):
     return isinstance(v, str) and v.count("/") == 1 and all(v.split("/"))
 
 
-def seats(v):
-    return seat(v) or isinstance(v, list) and bool(v) and all(seat(x) for x in v)
-
-
 def line_with(key):
     return (lambda v: text(v) and v.count(key) == 1 and "{" not in v.replace(key, ""), f"one line with {key} once and no other placeholder")
 
 
+HOOK_NAMES = ("invariants", "warm", "guard", "release")
+ROLES = ("main", "designer", "coding", "verifier")
 START_SECONDS = 120
-SEAT = (seats, "a {provider, model} table with optional effort (low, medium, high) or a non-empty list of them")
+SEAT = (seat, "a {provider, model} table with optional effort (low, medium, high)")
 PATHISH = (lambda v: text(v) and v.startswith(("/", "~/")), "a path from / or ~/")
+BOOL = (lambda v: type(v) is bool, "true or false")
+HOOKS = {name: BOOL for name in HOOK_NAMES}
 MACHINE = {
-    "models": {role: SEAT for role in ("coding", "explorer", "designer", "verifier")},
+    "models": {role: SEAT for role in ROLES},
     "run": {"idle_min": (pos_int, "a positive integer"), "threads": (pos_int, "a positive integer"),
             "t3": (text, "the T3 Code command: a name on PATH or a path"),
             "lost_min": (lambda v: pos_int(v) and v * 60 > START_SECONDS, f"whole minutes, more than the {START_SECONDS} seconds a start may take"),
@@ -134,7 +135,7 @@ MACHINE = {
     "wake": {"url": (lambda v: text(v) and v.startswith("https://"), "an https URL"), "key_file": PATHISH},
 }
 PLACE = {"clone": PATHISH, "root": PATHISH, "labels": (names, "a list of distinct label names"),
-         "unlabelled": (lambda v: type(v) is bool, "true or false")}
+         "unlabelled": BOOL}
 REPO = {
     "people": {"me": (text, "a login"), "owner": (text, "a name"), "review_only": (names, "a list of distinct logins"),
                "skip": (names, "a list of distinct logins")},
@@ -183,26 +184,65 @@ def table(name, sec, spec):
             raise Refused(f"{name}.{k} must be {want}, not {sec[k]!r}")
 
 
-def validate_machine(data):
-    sections("machine", data, MACHINE, extra=("repos",))
-    places = data.get("repos")
-    if not isinstance(places, dict) or not places:
-        raise Refused("[repos] is missing or empty: this machine works on no repo")
-    for name, place in places.items():
-        if not repo(name) or not isinstance(place, dict):
-            raise Refused(f"repos.{name} must be an owner/name table")
-        table(f'repos."{name}"', place, PLACE)
-    return data
+def validate_hooks(where, sec):
+    if sec is None:
+        return {}
+    if not isinstance(sec, dict):
+        raise Refused(f"{where} must be a table")
+    for k in sec.keys() - HOOKS.keys():
+        raise Refused(f"unknown key {where}.{k}")
+    for k, v in sec.items():
+        check, want = HOOKS[k]
+        if not check(v):
+            raise Refused(f"{where}.{k} must be {want}, not {v!r}")
+    return sec
 
 
 def validate_repo(name, data):
-    sections(name, data, REPO, optional=("patent",))
+    if not isinstance(data, dict):
+        raise Refused(f"repos.{name} must be an owner/name table")
+    allowed = set(PLACE) | set(REPO) | {"other_labels", "hooks", "invariant", "guidance"}
+    for k in data.keys() - allowed:
+        raise Refused(f"unknown key {name}.{k}")
+    table(f'repos."{name}"', {k: v for k, v in data.items() if k in PLACE}, PLACE)
+    if "other_labels" in data:
+        if not names(data["other_labels"]):
+            raise Refused(f'repos."{name}".other_labels must be a list of distinct label names, not {data["other_labels"]!r}')
+        if both := sorted(set(data["labels"]) & set(data["other_labels"])):
+            raise Refused(f'repos."{name}".other_labels overlaps labels on {both[0]}, so two machines would take one item')
+    if "hooks" in data:
+        validate_hooks(f'repos."{name}".hooks', data["hooks"])
+    for sec_name, spec in REPO.items():
+        sec = data.get(sec_name)
+        if sec is None and sec_name == "patent":
+            continue
+        if not isinstance(sec, dict) or not sec:
+            raise Refused(f"[{sec_name}] is missing or empty")
+        table(sec_name, sec, spec)
     if "patent" in data and name.lower() == data["patent"]["private_repo"].lower():
         raise Refused("patent.private_repo must differ from merge.repo")
     m = data["merge"]
     if len({m["review_label"], m["hold_label"], *m["preapproved_labels"]}) != 2 + len(m["preapproved_labels"]):
         raise Refused("merge.review_label, merge.hold_label and merge.preapproved_labels must all differ")
     return data
+
+
+def validate_config(data):
+    sections("config", data, MACHINE, extra=("repos", "hooks"))
+    if "hooks" in data:
+        validate_hooks("hooks", data["hooks"])
+    places = data.get("repos")
+    if not isinstance(places, dict) or not places:
+        raise Refused("[repos] is missing or empty: this machine works on no repo")
+    for name, place in places.items():
+        if not repo(name) or not isinstance(place, dict):
+            raise Refused(f"repos.{name} must be an owner/name table")
+        validate_repo(name, place)
+    return data
+
+
+def hooks_for(data, place):
+    return {k: place.get("hooks", {}).get(k, data.get("hooks", {}).get(k, False)) for k in HOOK_NAMES}
 
 
 def read_toml(path):
@@ -213,25 +253,6 @@ def read_toml(path):
         raise Refused(f"cannot read {path}: {e.strerror}") from None
     except tomllib.TOMLDecodeError as e:
         raise Refused(f"{path} is not TOML: {e}") from None
-
-
-def machine_file():
-    me = os.environ.get("ZSTACK_MACHINE") or socket.gethostname().split(".")[0]
-    for name in (me, "default"):
-        path = os.path.join(CONFIG, "machines", f"{name}.toml")
-        if os.path.isfile(path):
-            return path
-    raise Refused(f"no machine file in {os.path.join(CONFIG, 'machines')}: neither {me}.toml nor default.toml")
-
-
-def repos():
-    base = os.path.join(CONFIG, "repos")
-    found = [f"{o}/{n}" for o in sorted(os.listdir(base) if os.path.isdir(base) else [])
-             for n in sorted(os.listdir(os.path.join(base, o)) if os.path.isdir(os.path.join(base, o)) else [])
-             if os.path.isfile(os.path.join(base, o, n, "policy.toml"))]
-    if not found:
-        raise Refused(f"no repos/<owner>/<name>/policy.toml in {CONFIG}")
-    return found
 
 
 def origin(where="."):
@@ -255,43 +276,33 @@ def pick(here, want=None):
     raise Refused(f"this machine works on {', '.join(here)}; set ZSTACK_REPO or run from one of their clones")
 
 
-def here():
-    mine = list(validate_machine(read_toml(machine_file()))["repos"])
+def here(hook=None):
+    if hook is not None and hook not in HOOK_NAMES:
+        raise Refused(f"unknown hook {hook!r} (expected one of {', '.join(HOOK_NAMES)})")
+    data = validate_config(read_toml(CONFIG))
+    mine = list(data["repos"])
     by, want = {x.lower(): x for x in mine}, os.environ.get("ZSTACK_REPO") or origin()
     if want and want.lower() in by:
-        return print(by[want.lower()]) or 0
+        name = by[want.lower()]
+        if hook is not None and not hooks_for(data, data["repos"][name])[hook]:
+            return 4
+        return print(name) or 0
     print(f"queue: {os.getcwd()} is not a clone of a repo this machine works on ({', '.join(mine)})", file=sys.stderr)
     return 4
 
 
 def load(want=None):
-    machine, known = validate_machine(read_toml(machine_file())), repos()
-    by = {x.lower(): x for x in known}
-    if lost := [x for x in machine["repos"] if x.lower() not in by]:
-        raise Refused(f"this machine lists {', '.join(lost)}, which has no repos/<owner>/<name>/policy.toml in {CONFIG}")
-    name = by[pick(list(machine["repos"]), want).lower()]
-    place = next(v for k, v in machine["repos"].items() if k.lower() == name.lower())
-    project = validate_repo(name, read_toml(os.path.join(CONFIG, "repos", name, "policy.toml")))
-    every, mine = set(), os.path.basename(machine_file())
-    for f in sorted(os.listdir(os.path.join(CONFIG, "machines"))):
-        other = read_toml(os.path.join(CONFIG, "machines", f)).get("repos") if f.endswith(".toml") else None
-        for k, v in (other.items() if isinstance(other, dict) else []):
-            if k.lower() != name.lower() or not isinstance(v, dict) or not names(v.get("labels")):
-                continue
-            every |= set(v["labels"])
-            if "default.toml" in (f, mine) or f == mine:
-                continue
-            both = sorted(set(v["labels"]) & set(place["labels"]))
-            clash = "both pick up every item" if not v["labels"] or not place["labels"] else \
-                f"both pick up the label {both[0]}" if both else \
-                "both pick up unlabelled items" if v.get("unlabelled") and place["unlabelled"] else None
-            if clash:
-                raise Refused(f"machines/{mine} and machines/{f} overlap on {name}: {clash}, so two machines would take one item")
+    data = validate_config(read_toml(CONFIG))
+    known = sorted(data["repos"])
+    name = pick(list(data["repos"]), want)
+    place = data["repos"][name]
     root = (os.environ.get("ONIGIRI_ROOT") or place["root"]).rstrip("/")
-    return {"schema": 1, **{k: machine[k] for k in MACHINE}, **{k: project[k] for k in REPO if k in project},
-            "merge": {"repo": name, **project["merge"]}, "repos": known,
-            "host": {"clone": place["clone"], "root": root, "repos": [by[x.lower()] for x in machine["repos"]],
-                     "labels": place["labels"], "unlabelled": place["unlabelled"], "all_labels": sorted(every)}}
+    other = place.get("other_labels", [])
+    return {"schema": 1, **{k: data[k] for k in MACHINE}, "hooks": hooks_for(data, place),
+            **{k: place[k] for k in REPO if k in place},
+            "merge": {"repo": name, **place["merge"]}, "repos": known,
+            "host": {"clone": place["clone"], "root": root, "repos": list(data["repos"]),
+                     "labels": place["labels"], "unlabelled": place["unlabelled"], "all_labels": sorted(set(place["labels"]) | set(other))}}
 
 
 def keys(where, d, want, optional=()):
@@ -354,14 +365,14 @@ def entries(where, data, pol, seen):
 
 
 def invariants(path=INVARIANTS, want=None):
+    cfg = validate_config(read_toml(CONFIG))
     pol, data = load(want), read_toml(path)
     keys("invariants", data, ("schema", "intro", "invariant"), ("guidance",))
     if data["schema"] != 1 or not text(data["intro"]) or not data["invariant"]:
         raise Refused("invariants: schema must be 1, intro text, and at least one invariant")
-    seen, more = set(), os.path.join(CONFIG, "repos", pol["merge"]["repo"], "invariants.toml")
+    seen, place = set(), cfg["repos"][pol["merge"]["repo"]]
     stack = entries("the stack's", data, pol, seen)
-    there = read_toml(more) if os.path.isfile(more) else {"schema": 1}
-    keys(more, there, ("schema",), ("invariant", "guidance"))
+    there = {k: place[k] for k in ("invariant", "guidance") if k in place}
     mine = entries(pol["merge"]["repo"] + "'s", there, pol, seen)
     return {"intro": fill("intro", data["intro"], pol), "stack": stack["invariant"], "repo": mine["invariant"],
             "guidance": stack["guidance"] + mine["guidance"]}
@@ -372,7 +383,7 @@ def render(data, ids=()):
     if ids:
         by = {r["id"]: r["text"] for r in every}
         if miss := [i for i in ids if i not in by]:
-            raise Refused(f"no invariant or guidance {', '.join(miss)} in {INVARIANTS} or the repo's invariants.toml")
+            raise Refused(f"no invariant or guidance {', '.join(miss)} in {INVARIANTS} or {CONFIG}")
         return "".join(f"- {by[i]}\n" for i in ids)
     out = ["## Invariants", "", data["intro"]]
     for title, part in (("Always", "stack"), ("In this repo", "repo")):
@@ -382,27 +393,20 @@ def render(data, ids=()):
 
 
 def seats_of(data):
-    out = {}
-    for name, v in data["models"].items():
-        for i, s in enumerate(v, 1) if isinstance(v, list) else [(None, v)]:
-            out[name if i is None else f"{name}:{i}"] = s
-    return out
+    return dict(data["models"])
 
 
 def seat_for(want, data=None):
     found = seats_of(data or load())
-    race = [k for k in found if k.startswith(want + ":")]
-    if want not in found and race:
-        raise Refused(f"{want} has {len(race)} seats, one per side of a race; pass one of {', '.join(race)}. A race runs every seat.")
     if want not in found:
-        raise Refused(f"no role {want!r} in {machine_file()} (roles: {', '.join(found)})")
+        raise Refused(f"no role {want!r} in {CONFIG} (roles: {', '.join(found)})")
     return found[want]
 
 
 def t3_target(s):
     target = {"providerInstanceId": s["provider"], "model": s["model"]}
     if "effort" in s:
-        option = {"codex": "reasoningEffort", "claudeAgent": "effort", "pi": "thinking"}.get(s["provider"])
+        option = {"codex": "reasoningEffort", "claudeAgent": "effort"}.get(s["provider"])
         if not option:
             raise Refused(f"unknown T3 effort option for provider {s['provider']!r}")
         target["options"] = {option: s["effort"]}
@@ -411,7 +415,8 @@ def t3_target(s):
 
 def config_command(argv):
     if argv == ["check"]:
-        every = list(validate_machine(read_toml(machine_file()))["repos"])
+        cfg = validate_config(read_toml(CONFIG))
+        every = list(cfg["repos"])
         for name in every:
             invariants(want=name)
             clone = os.path.expanduser(load(name)["host"]["clone"])
@@ -420,9 +425,11 @@ def config_command(argv):
             who = subprocess.run(["git", "-C", clone, "config", "--get", "user.email"], capture_output=True, text=True).stdout
             if os.path.isdir(clone) and not who.strip():
                 raise Refused(f"{clone} has no git user.email, so a commit there carries this machine's address: set one the forge knows")
-        return print(f"queue: {CONFIG} is valid for {', '.join(every)} on {os.path.basename(machine_file())[:-5]}") or 0
+        return print(f"queue: {CONFIG} is valid for {', '.join(every)}") or 0
     if argv == ["here"]:
         return here()
+    if len(argv) == 3 and argv[:2] == ["here", "--hook"]:
+        return here(argv[2])
     if argv[:1] == ["invariants"]:
         return print(render(invariants(), argv[1:]), end="") or 0
     if argv == ["warm"]:
@@ -817,7 +824,7 @@ BRIEF = """# {id}
 
 repo: a worktree of `{clone}`
 
-Follow onigiri-mode and the invariants, which are already in your context. Nothing enforces these, so they are yours to judge:
+Follow the zstack skill and the invariants, which are already in your context. Nothing enforces these, so they are yours to judge:
 {guidance}
 
 When your PR is open and you believe it is done, have the verifier check its head, and wait for its answer inside this turn: do not end your turn while it runs. Put this line in its brief with the PR number and the full head sha filled in: `{env} {queue} verified {id} <pr number> <head sha> auto`, `review` or `fail`. The verifier runs it as its last step, with those variables, since its session may not have yours; you never do.
@@ -832,7 +839,7 @@ questions:
 
 
 def brief(pol, it):
-    env = {"ZSTACK_CONFIG": CONFIG, "ZSTACK_MACHINE": os.environ.get("ZSTACK_MACHINE"), "ZSTACK_REPO": pol["merge"]["repo"]}
+    env = {"ZSTACK_CONFIG": CONFIG, "ZSTACK_REPO": pol["merge"]["repo"]}
     said = "\n".join(f"- {r['text']}" for r in invariants(want=pol["merge"]["repo"])["guidance"])
     systems = required(it)
     available = routes(pol)
@@ -868,7 +875,7 @@ def launch(pol, up):
     rc, base = (0, up["base"]) if up.get("base") else git("-C", clone, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
     if rc:
         raise Refused(f"{clone} has no origin/HEAD, so its default branch is unknown: run `git remote set-head origin --auto` there")
-    target = t3_target(seat_for("coding", pol))
+    target = t3_target(seat_for("main", pol))
     options = [arg for k, v in target.get("options", {}).items() for arg in ("--option", f"{k}={v}")]
     got = t3(pol, "start", clone, "-", "--title", up["id"], "--provider", target["providerInstanceId"], "--model", target["model"],
              *options, "--worktree", base.strip(),

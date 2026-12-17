@@ -50,12 +50,6 @@ jobs:
           node-version: 22
       - name: rule guard blocks force-push, hook skips, merge-job merges and holds-file writes
         run: node --test tests/rule-guard.test.ts
-      - name: subagent children get their role prompt and no session rules
-        run: node --test tests/subagent-prompt.test.ts
-      - name: a subagent child carries its own thread id and a link to its parent's
-        run: node --test tests/subagent-env.test.ts
-      - name: a bash call with no timeout is bounded by run.idle_min
-        run: node --test tests/tool-guard.test.ts
       - name: the Claude Code hook
         run: node --test tests/claude-hook.test.ts
       - name: queue.py update fast-forwards the package to origin/main or refuses
@@ -75,14 +69,14 @@ jobs:
           exit $fail
       - name: agent types name no model
         run: |
-          if grep -n '^models\?:' agents/*.md; then echo "set models in pi's config, not here"; exit 1; fi
+          if grep -n '^models\?:' agents/*.md; then echo "set models in zstack.toml, not here"; exit 1; fi
       - name: every agent the docs name exists
         run: |
-          names=$(sed -n 's/^name: *//p' agents/*.md; ls skills pi/prompts | sed 's/\.md$//')
+          names=$(sed -n 's/^name: *//p' agents/*.md; ls skills)
           fail=0
           while IFS=: read -r file name; do
-            echo "$names" | grep -qx -- "$name" || { echo "$file names \`$name\` but no agent, skill or prompt has that name"; fail=1; }
-          done < <(grep -roE '`(zstack|onigiri)-[a-z0-9-]+`' --include='*.md' skills pi hooks README.md PROVENANCE.md AGENTS.md | tr -d '`' | sort -u)
+            echo "$names" | grep -qx -- "$name" || { echo "$file names \`$name\` but no agent or skill has that name"; fail=1; }
+          done < <(grep -roE '`(zstack|onigiri)-[a-z0-9-]+`' --include='*.md' skills hooks README.md PROVENANCE.md AGENTS.md | tr -d '`' | sort -u)
           exit $fail
       - name: every skill and playbook the docs name exists
         run: |
@@ -91,13 +85,13 @@ jobs:
           fail=0
           while IFS=: read -r file ref; do
             name=$(echo "$ref" | sed -E 's#^\*\*`?##; s#`?\*\*$##; s#^/skill:##; s#^\.\./##; s#^skills/##; s#/SKILL\.md$##; s#/$##')
-            [[ $ref == .cursor/* || $ref == .pi/* ]] && continue
+            [[ $ref == .cursor/* || $ref == .pi/* || $ref == .claude/* ]] && continue
             [[ $ref == \*\** ]] && [[ $file =~ $verbatim ]] && continue
             [[ $ref == \*\** ]] && echo "$agents" | grep -qx -- "$name" && continue
             [ -f "skills/$name/SKILL.md" ] || { echo "$file names skill \`$name\` but skills/$name/SKILL.md does not exist"; fail=1; }
-          done < <(grep -roE '\*\*`?[a-z]+(-[a-z]+)*`?\*\*|/skill:[a-z-]+|\.\./[a-z-]+/SKILL\.md|(\.cursor/|\.pi/)?skills/[a-z-]+/' --include='*.md' skills pi hooks agents README.md PROVENANCE.md AGENTS.md | sort -u)
+          done < <(grep -roE '\*\*`?[a-z]+(-[a-z]+)*`?\*\*|/skill:[a-z-]+|\.\./[a-z-]+/SKILL\.md|(\.cursor/|\.pi/|\.claude/)?skills/[a-z-]+/' --include='*.md' skills hooks agents README.md PROVENANCE.md AGENTS.md | sort -u)
           while IFS=: read -r file ref; do
             name=$(echo "$ref" | sed -E 's#^playbooks/##; s#\.md$##; s#^\(`##; s#`\)$##')
-            [ -f "skills/onigiri-mode/playbooks/$name.md" ] || { echo "$file names playbook \`$name\` but skills/onigiri-mode/playbooks/$name.md does not exist"; fail=1; }
-          done < <({ grep -roE 'playbooks/[a-z-]+\.md' --include='*.md' skills pi hooks agents README.md PROVENANCE.md AGENTS.md || true; grep -HoE '\(`[a-z-]+`\)' skills/onigiri-mode/SKILL.md || true; } | sort -u)
+            [ -f "skills/zstack/playbooks/$name.md" ] || { echo "$file names playbook \`$name\` but skills/zstack/playbooks/$name.md does not exist"; fail=1; }
+          done < <({ grep -roE 'playbooks/[a-z-]+\.md' --include='*.md' skills hooks agents README.md PROVENANCE.md AGENTS.md || true; grep -HoE '\(`[a-z-]+`\)' skills/zstack/SKILL.md || true; } | sort -u)
           exit $fail

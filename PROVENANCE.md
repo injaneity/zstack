@@ -17,11 +17,11 @@ The explorer, designer and verifier agents were dropped in 0.2.0, when no sessio
 
 ## Kept
 
-`onigiri-mode` (new, replacing `poteto-mode`), `how`, `why`, `architect`, `unslop`, `create-verification-skill`, `maintain-verification-skill`.
+onigiri-mode (new, replacing `poteto-mode`), `how`, `why`, `architect`, `unslop`, `create-verification-skill`, `maintain-verification-skill`.
 
 **Verification skills.** `create-verification-skill` and `maintain-verification-skill` were dropped in the trim to a seven-skill pack and restored after 0.3.0 on request. onigiri-mode's "verify against the real thing" states the rule, and these two are how a repo gets a scripted way to follow it, so they don't overlap it. They are zstack's own pre-trim copies of pstack 0.15.36's text, with these changes. Generated skills go to `.pi/skills/`, commands are `/skill:<name>`, and `disable-model-invocation` is stripped. Maintain's per-feature subagent wave is one source pass in the main session that could use the since-removed how skill, and an ambiguous target is listed rather than asked about. Create now opens a PR for the generated skill, and both open theirs through onigiri-mode's Pull requests playbook. Create opens by citing onigiri-mode's "verify against the real thing". "Agent" became "session", and long dashes, arrows and semicolons became sentences. The feature-map example under `references/` is pstack's, unchanged. Its `control-notes` is a made-up harness for a made-up app, not Cursor's `control-ui`.
 
-In 0.3.0 `onigiri-mode` became the one copy for a pi session and the chat orchestrator, taking the chat copy's hard rule and its launch and VM notes.
+In 0.3.0 onigiri-mode became the one copy for a pi session and the chat orchestrator, taking the chat copy's hard rule and its launch and VM notes.
 
 **Playbooks.** `diagnose` merges investigation and two forensics playbooks. `measure` merges perf-issue and hillclimb. `resume` merges session-pickup and pause-safely. `change` merges bug-fix, feature, and refactoring, which shared everything after their first step. `pull-requests` merges opening-a-pr, verify-a-pr, babysit, and shipping, for single PRs without stacks. authoring-a-skill is one line in onigiri-mode.
 
@@ -34,6 +34,8 @@ In 0.3.0 `onigiri-mode` became the one copy for a pi session and the chat orches
 **One file, 18 Nov 2026.** `bin/queue`, `bin/policy`, `bin/hold-row` and `services/` became `queue.py`. The guard moved to `hooks/` and the pi extensions to `pi/`. The dispatcher's playbook became the `dispatch` skill. The Hard rules became invariants, the stack's in `config/invariants.toml` and each repo's beside its `policy.toml`, and the holds file became a label. The header and build-output checks at push went to the target repo's own CI, and the author lookup on closes became read-only review items.
 
 **A pass with no model, 19 Nov 2026.** The dispatcher thread, its `dispatch` skill and the `orchestrator` seat were removed. `queue.py pass` does the whole pass from a schedule: it records an item, then starts its thread through T3 Code's command, so `queue.py next` and `claim` are gone. The model check and statechart run only `bin/everystate`: the TLC job and every Java path were removed.
+
+**Single config, opt-in hooks, and simplified pipeline, Dec 2026.** Collapsed onigiri-mode into `zstack`, dropped `pi/` support (T3 Code only), and consolidated the split machine/repo/invariants config files into one `zstack.toml` with declarative opt-in `[hooks]` so unconfigured repos are untouched. Replaced `explorer` and the two-designer race with a single linear flow: `main` explores and designs, asks `designer` for a second opinion, delegates implementation to `coding`, delegates cold verification to `verifier`, and decides merge or no merge.
 
 ## Vendored verbatim
 

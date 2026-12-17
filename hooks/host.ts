@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -19,39 +19,28 @@ function originRepo(dir: string): string | null | undefined {
 }
 
 const QUEUE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../queue.py");
-const dump = () => execFileSync("python3", ["-I", QUEUE, "dump"], { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"] });
-function config(): { merge: { hold_label: string; review_label: string; preapproved_labels: string[] }; host: { repos: string[] } } | null {
+
+function scope(dir: string | undefined): { active: false } | { active: true; repo?: string } {
+	const cwd = dir === undefined ? undefined : stat(dir)?.isDirectory() ? home(dir) : os.tmpdir();
+	const r = spawnSync("python3", ["-I", QUEUE, "here", "--hook", "guard"], { encoding: "utf8", timeout: 10000, cwd });
+	if (r.status === 4) return { active: false };
+	if (r.status === 0) return { active: true, repo: r.stdout.trim() || undefined };
+	return { active: true };
+}
+
+function dumpFor(repo?: string): () => string {
+	const env = repo ? { ...process.env, ZSTACK_REPO: repo } : process.env;
+	return () => execFileSync("python3", ["-I", QUEUE, "dump"], { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"], env });
+}
+
+function configFor(dump: () => string): { merge: { hold_label: string; review_label: string; preapproved_labels: string[] }; host: { repos: string[] } } | null {
 	try {
 		return JSON.parse(dump());
 	} catch {
 		return null;
 	}
 }
-const owned = mergeOwned(dump);
-const mine = ((r) => (r ? new Set(r.map((x) => x.toLowerCase())) : null))(config()?.host.repos);
 
-export function local(dir: string | undefined): boolean {
-	if (!mine || dir === undefined) return true;
-	const named = process.env.ZSTACK_REPO?.toLowerCase();
-	if (named) return mine.has(named);
-	const at = originRepo(dir);
-	return typeof at === "string" && mine.has(at);
-}
-const labels = ((m) => (m ? [m.hold_label, m.review_label, ...m.preapproved_labels] : null))(config()?.merge);
-function readonly(): boolean | undefined {
-	const threads = [process.env[THREAD_VAR], process.env[PARENT_THREAD_VAR]].filter(Boolean);
-	if (!threads.length) return false;
-	const here = config()?.host.repos;
-	if (!here) return undefined;
-	try {
-		return here.some((repo) => {
-			const q = JSON.parse(execFileSync("python3", [QUEUE, "list"], { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ZSTACK_REPO: repo } }));
-			return [q.running, q.waiting].some((part: Record<string, { thread: string; readonly: boolean }>) => Object.values(part).some((v) => threads.includes(v.thread) && v.readonly));
-		});
-	} catch {
-		return undefined;
-	}
-}
 function readText(file: string, dir: string | undefined): string | undefined {
 	try {
 		return fs.readFileSync(path.resolve(dir ?? ".", home(file)), "utf8");
@@ -69,16 +58,26 @@ function gate(repo: string, pr: number, head: string): string | undefined {
 	}
 }
 
-export function release(cwd?: string): void {
-	if (!local(cwd)) return;
-	try {
-		execFileSync("python3", [QUEUE, "release"], { timeout: 60000, stdio: "ignore" });
-	} catch {}
+function makeHost(cfg: ReturnType<typeof configFor>): Host {
+	const labels = ((m) => (m ? [m.hold_label, m.review_label, ...m.preapproved_labels] : null))(cfg?.merge);
+	const readonly = (): boolean | undefined => {
+		const threads = [process.env[THREAD_VAR], process.env[PARENT_THREAD_VAR]].filter(Boolean);
+		if (!threads.length) return false;
+		const here = cfg?.host.repos;
+		if (!here) return undefined;
+		try {
+			return here.some((repo) => {
+				const q = JSON.parse(execFileSync("python3", [QUEUE, "list"], { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ZSTACK_REPO: repo } }));
+				return [q.running, q.waiting].some((part: Record<string, { thread: string; readonly: boolean }>) => Object.values(part).some((v) => threads.includes(v.thread) && v.readonly));
+			});
+		} catch {
+			return undefined;
+		}
+	};
+	return { gate, labels, readonly, repoAt: originRepo, readText, get ghRepo() { return process.env.GH_REPO || undefined; }, thread: process.env[THREAD_VAR] || undefined };
 }
 
-const host: Host = { gate, labels, readonly, repoAt: originRepo, readText, get ghRepo() { return process.env.GH_REPO || undefined; }, thread: process.env[THREAD_VAR] || undefined };
-
-const ROLES: Record<string, string> = { research: "explorer", design: "designer", review: "verifier" };
+const ROLES: Record<string, string> = { design: "designer", implementation: "coding", review: "verifier" };
 
 type Target = { providerInstanceId: string; model: string; options?: Record<string, string> };
 type DelegateTarget = { providerInstanceId?: unknown; model?: unknown; options?: unknown };
@@ -99,7 +98,8 @@ function matchesSeat(seat: Target, target: DelegateTarget): boolean {
 }
 
 export function checkDelegate(tool: string, input: { subagent_type?: unknown; role?: unknown; mode?: unknown; target?: DelegateTarget }, cwd?: string): string | undefined {
-	if (!local(cwd)) return undefined;
+	const at = scope(cwd);
+	if (!at.active) return undefined;
 	if (tool === "Agent" || tool === "Task") {
 		const type = String(input.subagent_type ?? "");
 		const role = type.replace(/^zstack:/, "");
@@ -109,23 +109,28 @@ export function checkDelegate(tool: string, input: { subagent_type?: unknown; ro
 	}
 	const agent = ROLES[String(input.role ?? "")];
 	if (!agent) return undefined;
-	let seats: Target[];
+	let seat: Target | undefined;
 	try {
-		const targets: Record<string, Target> = JSON.parse(execFileSync("python3", ["-I", QUEUE, "targets"], { encoding: "utf8", timeout: 10000 }));
-		seats = Object.entries(targets).filter(([key]) => key.split(":")[0] === agent).map(([, target]) => target);
+		const env = at.repo ? { ...process.env, ZSTACK_REPO: at.repo } : process.env;
+		const targets: Record<string, Target> = JSON.parse(execFileSync("python3", ["-I", QUEUE, "targets"], { encoding: "utf8", timeout: 10000, env }));
+		seat = targets[agent];
 	} catch {
 		return `blocked: the config could not be read, so the ${agent}'s model is unknown.`;
 	}
+	if (!seat) return `blocked: the config has no seat for ${agent}.`;
 	const target = input.target ?? {};
-	if (!seats.some((seat) => seat.model === target.model))
-		return `blocked: the ${agent} runs on ${seats.map((x) => x.model).join(" or ")}, not ${typeof target.model === "string" ? target.model : "the model this thread runs on"}. Pass it as target.model.`;
-	if (!seats.some((seat) => matchesSeat(seat, target)))
+	if (seat.model !== target.model)
+		return `blocked: the ${agent} runs on ${seat.model}, not ${typeof target.model === "string" ? target.model : "the model this thread runs on"}. Pass it as target.model.`;
+	if (!matchesSeat(seat, target))
 		return `blocked: use the complete ${agent} target from queue.py targets, including its provider and configured effort.`;
 	return input.mode === "wait" ? undefined
 		: `blocked: start the ${agent} with mode "wait" and a timeout long enough for its work, and wait for its answer inside this turn. When your turn ends, the queue takes your item as finished.`;
 }
 
 export function check(tool: "bash" | "write", target: string, cwd: string | undefined): string | undefined {
-	if (!local(cwd)) return undefined;
-	return tool === "bash" ? checkBash(target, owned, host, cwd, owned) : checkWrite(target);
+	const at = scope(cwd);
+	if (!at.active) return undefined;
+	const dump = dumpFor(at.repo);
+	const owned = mergeOwned(dump);
+	return tool === "bash" ? checkBash(target, owned, makeHost(configFor(dump)), cwd, owned) : checkWrite(target);
 }

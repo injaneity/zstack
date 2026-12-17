@@ -2190,14 +2190,14 @@ class Pass(Case):
         with patch.object(queue, "t3", T3):
             self.assertEqual(LAUNCH(self.pol, up), ("mcp:1", "/wt/1"))
             calls = [json.loads(x) for x in (self.root / "calls").read_text().splitlines()]
-            coding = self.pol["models"]["coding"]
-            provider, model = coding["provider"], coding["model"]
+            main = self.pol["models"]["main"]
+            provider, model = main["provider"], main["model"]
             self.assertEqual(calls[0]["argv"], ["thread", "start", str(clone), "-", "--title", "a", "--provider", provider, "--model", model,
                                                 "--worktree", "origin/trunk", "--json"])
             self.assertEqual(calls[0]["stdin"], queue.brief(self.pol, up))
             self.assertEqual(calls[1]["argv"], ["thread", "show", "mcp:1", "--messages", "0", "--json"])
             for name, option in (("claudeAgent", "effort=medium"), ("codex", "reasoningEffort=medium")):
-                with patch.dict(coding, provider=name, effort="medium"):
+                with patch.dict(main, provider=name, effort="medium"):
                     LAUNCH(self.pol, up)
                 args = json.loads((self.root / "calls").read_text().splitlines()[-2])["argv"]
                 self.assertEqual(args[args.index("--provider"):args.index("--worktree")], ["--provider", name, "--model", model, "--option", option])
