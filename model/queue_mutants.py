@@ -58,7 +58,7 @@ M = [
     (
         "relaunch-below-the-disk-floor",
         "the pass sends an ended wait back to its thread on a machine whose free disk is below run.disk_floor_gb",
-        [("/\\ Busy(m) < Cap /\\ m \\notin full\n  /\\ Needed(i)", "/\\ Busy(m) < Cap\n  /\\ Needed(i)")],
+        [("/\\ Busy(m) < Cap /\\ m \\notin full\n  /\\ Eligible(i)", "/\\ Busy(m) < Cap\n  /\\ Eligible(i)")],
         "NoLaunchBelowTheDiskFloor",
         RESUMES,
     ),
@@ -297,21 +297,21 @@ M = [
     (
         "resume-a-wait-for-a-person",
         "a waiting PR whose head waits on a person's review, or carries the review label, goes back to tasks once its thread has ended",
-        [('  /\\ ~NeedsPerson(i) /\\ i \\notin Review /\\ (status[i] = "none"', '  /\\ (status[i] = "none"')],
+        [(r'Stuck(m, i) == Ended(m, i) /\ Eligible(i)', r'Stuck(m, i) == Ended(m, i) /\ (Eligible(i) \/ NeedsPerson(i))')],
         "AResumedThreadIsNeeded",
         RESUMES,
     ),
     (
         "a-broken-passed-head-is-stuck",
         "a waiting PR whose passed head conflicts with its base waits on its ended thread for good",
-        [(' \\/ Stands(i) \\/ i \\in broken)\nResume', ' \\/ Stands(i))\nResume')],
+        [(r'Stuck(m, i) == Ended(m, i) /\ Eligible(i)', r'Stuck(m, i) == Ended(m, i) /\ Eligible(i) /\ i \notin broken')],
         LIVE,
         RESUMES,
     ),
     (
         "resume-a-red-passed-head",
         "a waiting PR whose head the verifier passed, and whose only need is a red ci-gate, goes back to tasks once its thread has ended",
-        [(' \\/ Stands(i) \\/ i \\in broken)\nResume', ' \\/ Stands(i) \\/ i \\in broken \\/ i \\in red)\nResume')],
+        [(r'Stuck(m, i) == Ended(m, i) /\ Eligible(i)', r'Stuck(m, i) == Ended(m, i) /\ (Eligible(i) \/ (i \in red /\ status[i] = "auto" /\ i \notin merged /\ i \notin inq /\ i \notin held))')],
         "AResumedThreadIsNeeded",
         RESUMES,
     ),
@@ -332,7 +332,7 @@ M = [
     (
         "launch-a-resumed-item-unchecked",
         "a resumed item starts a thread on a PR that merged, entered the merge queue or was held after it went back to tasks",
-        [("  /\\ Needed(i)\n  /\\ Set(m, i, \"running\")", "  /\\ Set(m, i, \"running\")")],
+        [("  /\\ Eligible(i)\n  /\\ Set(m, i, \"running\")", "  /\\ Set(m, i, \"running\")")],
         "AResumedThreadIsNeeded",
         RESUMES,
     ),
