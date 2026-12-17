@@ -126,6 +126,6 @@ export function checkDelegate(tool: string, input: { subagent_type?: unknown; ro
 }
 
 export function check(tool: "bash" | "write", target: string, cwd: string | undefined): string | undefined {
-	const session = local(cwd);
-	return tool === "bash" ? checkBash(target, owned, host, cwd, owned, session) : session ? checkWrite(target) : undefined;
+	if (!local(cwd)) return undefined;
+	return tool === "bash" ? checkBash(target, owned, host, cwd, owned) : checkWrite(target);
 }

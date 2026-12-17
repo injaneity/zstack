@@ -24,7 +24,7 @@ claude plugin marketplace add /path/to/zstack
 claude plugin install zstack@zstack
 ```
 
-The plugin is read from that checkout, so a pull updates it. It acts only in a clone of a repo the machine file lists (`queue.py here`): anywhere else no invariants are printed, nothing is warmed or released, and the guard keeps only its rules about a listed repo's PRs, issues and labels.
+The plugin is read from that checkout, so a pull updates it. It acts only in a clone of a repo the machine file lists (`queue.py here`): anywhere else it does nothing, so a repo with no zstack config works like any other.
 
 As a pi package, which the delegates run under:
 

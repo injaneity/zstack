@@ -361,11 +361,9 @@ function operands(args: string[], valued: Set<string> = new Set()): string[] {
 	return out;
 }
 
-export function checkBash(command: string, owned: Owned, host: Host = NO_HOST, cwd?: string, issues: Owned = new Set(), session = true): string | undefined {
+export function checkBash(command: string, owned: Owned, host: Host = NO_HOST, cwd?: string, issues: Owned = new Set()): string | undefined {
 	for (const c of simpleCommands(command, [cwd])) {
-		const git = c.words[0] === "git";
-		const why = (git ? undefined : ghOwned(c, owned, host) ?? ghLabels(c, owned, host))
-			?? (session ? (git ? gitPush(c.words, c.raw) : undefined) ?? threadOnly(c, owned, host, cwd) : undefined);
+		const why = (c.words[0] === "git" ? gitPush(c.words, c.raw) : ghOwned(c, owned, host) ?? ghLabels(c, owned, host)) ?? threadOnly(c, owned, host, cwd);
 		if (why) return `blocked: ${why}. The invariants forbid it; if you think it is needed, put it under questions:.`;
 		const words = ghPrText(c, owned, host);
 		if (words) return `blocked: ${words}. ${TEXT_WAY}`;

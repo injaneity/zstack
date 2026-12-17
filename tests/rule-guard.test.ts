@@ -375,13 +375,3 @@ test("a coding thread reports to the queue but never moves it, and never marks a
 		`export T3CODE_THREAD_ID=t-0 && ${verdict}`, "unset ZSTACK_PARENT_THREAD_ID; git push", "./queue.py pass"])
 		assert.match(checkBash(c, OWNED, inThread, inApp) ?? "", /^blocked: /, c);
 });
-
-test("outside a configured repo only the rules about a configured repo's PRs, issues and labels apply", () => {
-	const out = (c: string) => checkBash(c, OWNED, host, "/scratch", OWNED, false);
-	assert.equal(out("git push --force origin main"), undefined);
-	assert.equal(out("git push --no-verify"), undefined);
-	assert.equal(out("python3 queue.py pass"), undefined);
-	for (const c of ["gh pr merge 1 -R acme/app", "gh pr ready 1 -R acme/app", "gh pr edit 1 -R acme/app --add-label hold", "gh issue close 3 -R acme/app"])
-		assert.match(out(c) ?? "", /^blocked: /, c);
-	assert.match(checkBash("git push --force", OWNED, host, "/scratch", OWNED) ?? "", /^blocked: /);
-});

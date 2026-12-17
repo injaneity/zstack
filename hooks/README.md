@@ -18,7 +18,7 @@ Commands are split into simple commands and stripped of wrappers (`env`, `sudo`,
 
 ## Where it acts
 
-zstack works only in a session whose directory is a clone of a repo the machine file lists, or whose `ZSTACK_REPO` names one (`queue.py here`, which exits 4 anywhere else). A queue thread always is: `queue.py check` refuses a clone whose `origin` is not its repo, and `model/Queue.tla` checks that a turn ends verified only because of that (`InScope`). Elsewhere the session-start, stop and session-end hooks exit at once, and the guard keeps only rules 2, 3, 5 and 7, the ones about a configured repo's PRs, issues and labels, which apply wherever the command runs. Force-pushes, the queue's file and the helper checks are session rules, so they are off there. The guard is a lint for honest mistakes, not a boundary: a session outside the clone that reaches into it on purpose is no more stopped than `bash -c` is (Limits). A config the guard cannot read counts as here, so a broken config still refuses.
+zstack works only in a session whose directory is a clone of a repo the machine file lists, or whose `ZSTACK_REPO` names one (`queue.py here`, which exits 4 anywhere else). A queue thread always is: `queue.py check` refuses a clone whose `origin` is not its repo, and `model/Queue.tla` checks that a turn ends verified only because of that (`InScope`). Elsewhere zstack does nothing: the session-start, stop and session-end hooks exit at once, and the guard and the helper checks pass every call, so a repo with no zstack config works like any other. A config the guard cannot read counts as here, so a broken config still refuses.
 
 ## Limits
 

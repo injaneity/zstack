@@ -148,18 +148,18 @@ test("a delegate must match provider, model and effort on one seat", (t) => {
 	}
 });
 
-test("outside a repo the machine works on, the session hooks do nothing and the guard keeps only the configured repo's rules", () => {
+test("outside a repo the machine works on, zstack does nothing: no session hooks and no guard", () => {
 	for (const [event, i] of [["SessionStart", 0], ["SessionStart", 1], ["Stop", 0], ["StopFailure", 0], ["SessionEnd", 0]] as const) {
 		const r = session(event, elsewhere, i);
 		assert.deepEqual([r.status, r.stdout, r.stderr], [0, "", ""], `${event} ${i}`);
 	}
 	const call = (tool_name: string, tool_input: unknown, env = elsewhere) => guard({ tool_name, tool_input, cwd: "/tmp" }, env).status;
-	assert.equal(call("Bash", { command: "git push --force origin main" }), 0);
+	for (const command of ["git push --force origin main", `gh pr merge 12 --repo ${repo}`, `gh pr edit 12 --repo ${repo} --remove-label hold`, `gh issue close 3 --repo ${repo}`])
+		assert.equal(call("Bash", { command }), 0, command);
 	assert.equal(call("Write", { file_path: "/tmp/x/queue.json" }), 0);
 	assert.equal(call("Agent", { subagent_type: "zstack:verifier", prompt: "x" }), 0);
 	assert.equal(call("mcp__t3-code__delegate_task", { role: "review", mode: "async", target: { model: "x" } }), 0);
-	for (const command of [`gh pr merge 12 --repo ${repo}`, `gh pr edit 12 --repo ${repo} --remove-label hold`, `gh issue close 3 --repo ${repo}`])
-		assert.equal(call("Bash", { command }), 2, command);
-	assert.equal(call("Bash", { command: "git push --force" }, configured), 2);
+	for (const command of ["git push --force", `gh pr merge 12 --repo ${repo}`])
+		assert.equal(call("Bash", { command }, configured), 2, command);
 	assert.equal(call("Write", { file_path: "/tmp/x/queue.json" }, configured), 2);
 });
