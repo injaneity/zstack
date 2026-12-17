@@ -210,7 +210,7 @@ M = [
         "no-release",
         "an item whose thread's turn ended, or that went idle, holds its slot for good",
         [('Freed(m, i) == q[m][i] = "running" /\\ UNCHANGED', 'Freed(m, i) == q[m][i] = "running" /\\ FALSE /\\ UNCHANGED'),
-         ('TurnEnd(m, i) == q[m][i] = "running" /\\ (up', 'TurnEnd(m, i) == q[m][i] = "running" /\\ FALSE /\\ (up'),
+         ('TurnEnd(m, i) == q[m][i] = "running" /\\ (i', 'TurnEnd(m, i) == q[m][i] = "running" /\\ FALSE /\\ (i'),
          ('Idle(m, i) == q[m][i] = "running"', 'Idle(m, i) == FALSE /\\ q[m][i] = "running"')],
         LIVE,
     ),
