@@ -376,28 +376,12 @@ test("a coding thread reports to the queue but never moves it, and never marks a
 		assert.match(checkBash(c, OWNED, inThread, inApp) ?? "", /^blocked: /, c);
 });
 
-test("outside a configured repo a push is the session's own, unless it runs in a configured clone or a directory the guard can't tell", () => {
-	const local = (dir: string | undefined) => dir === undefined || repoAt(dir) === "acme/app";
-	const pushRepo = (dir: string, remote: string | undefined) => (dir.startsWith("/scratch") && (remote ?? "origin") === "origin" ? "other/x" : undefined);
-	const at = (c: string, cwd: string) => checkBash(c, OWNED, { ...host, pushRepo }, cwd, OWNED, local);
-	assert.equal(at("git push --force origin main", "/scratch"), undefined);
-	assert.equal(at("git push --no-verify", "/scratch"), undefined);
-	assert.match(at("git push --force", inApp) ?? "", /^blocked: /);
-	assert.match(at(`cd ${inApp} && git push --force`, "/scratch") ?? "", /^blocked: /);
-	assert.match(at('cd "$X" && git push --force', "/scratch") ?? "", /^blocked: /);
-	for (const c of [`git -C ${inApp} push -f`, `git -C ../app/wt push -f`, `git --git-dir=${inApp}/.git push -f`, `git --work-tree ${inApp} push -f`, `GIT_DIR=${inApp}/.git git push -f`,
-		"git -C \"$X\" push -f", "git push --force https://github.com/acme/app.git main", "git push -f git@github.com:Acme/App main",
-		"git push -f $(echo https://github.com/acme/app.git) main", "git push -f https://github.com/acme/app.git# main", "git push -f github.com/Acme/App.git#x main", "git push -f https://github.com/acme//app main", "git push -f https://github.com/acme/app/../app main",
-		"git remote add z https://github.com/acme/app.git && git push -f z main", "git push -f --repo=z", "git push -f"].map((x) => x === "git push -f" ? "git push -f z" : x))
-		assert.match(at(c, "/scratch") ?? "", /^blocked: /, c);
-	assert.equal(at("git -C /scratch/y push -f", "/scratch"), undefined);
-	assert.equal(at("git push --force https://github.com/other/x main", "/scratch"), undefined);
-	assert.equal(at("git push -f", "/scratch"), undefined);
-	assert.equal(at("git push -f -o ci.skip origin main", "/scratch"), undefined);
-	assert.equal(at("git push --force https://gitlab.com/someone/thing main", "/scratch"), undefined);
-	assert.equal(at("git push --force git@github.com:other/x.git main", "/scratch"), undefined);
-	assert.match(at("git push --force https://github.com/other//x main", "/scratch") ?? "", /^blocked: /);
-	assert.match(at("gh pr merge 1 -R acme/app", "/scratch") ?? "", /^blocked: /);
-	assert.equal(checkWrite("/tmp/queue.json", false), undefined);
-	assert.match(checkWrite("/tmp/queue.json") ?? "", /^blocked: /);
+test("outside a configured repo only the rules about a configured repo's PRs, issues and labels apply", () => {
+	const out = (c: string) => checkBash(c, OWNED, host, "/scratch", OWNED, false);
+	assert.equal(out("git push --force origin main"), undefined);
+	assert.equal(out("git push --no-verify"), undefined);
+	assert.equal(out("python3 queue.py pass"), undefined);
+	for (const c of ["gh pr merge 1 -R acme/app", "gh pr ready 1 -R acme/app", "gh pr edit 1 -R acme/app --add-label hold", "gh issue close 3 -R acme/app"])
+		assert.match(out(c) ?? "", /^blocked: /, c);
+	assert.match(checkBash("git push --force", OWNED, host, "/scratch", OWNED) ?? "", /^blocked: /);
 });

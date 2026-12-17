@@ -149,27 +149,17 @@ test("a delegate must match provider, model and effort on one seat", (t) => {
 });
 
 test("outside a repo the machine works on, the session hooks do nothing and the guard keeps only the configured repo's rules", () => {
-	const state = spawnSync("python3", ["-I", `${root}queue.py`, "get", "host.root"], { encoding: "utf8" }).stdout.trim();
 	for (const [event, i] of [["SessionStart", 0], ["SessionStart", 1], ["Stop", 0], ["StopFailure", 0], ["SessionEnd", 0]] as const) {
 		const r = session(event, elsewhere, i);
 		assert.deepEqual([r.status, r.stdout, r.stderr], [0, "", ""], `${event} ${i}`);
 	}
-	const other = fs.mkdtempSync(path.join(os.tmpdir(), "zstack-other-"));
-	spawnSync("git", ["init", "-q", other]);
-	spawnSync("git", ["-C", other, "remote", "add", "origin", "git@github.com:other/x.git"]);
-	const bash = (command: string) => guard({ tool_name: "Bash", tool_input: { command }, cwd: other }, elsewhere).status;
-	assert.equal(bash("git push --force origin main"), 0);
-	assert.equal(bash("git push --no-verify"), 0);
-	assert.equal(bash(`gh pr merge 12 --repo ${repo}`), 2);
-	assert.equal(bash(`gh pr edit 12 --repo ${repo} --remove-label hold`), 2);
-	assert.equal(bash(`gh issue close 3 --repo ${repo}`), 2);
-	assert.equal(bash(`git push --force https://github.com/${repo}.git main`), 2);
-	fs.rmSync(other, { recursive: true });
-	const write = (file_path: string) => guard({ tool_name: "Write", tool_input: { file_path }, cwd: "/tmp" }, elsewhere).status;
-	assert.equal(write("/tmp/other/queue.json"), 0);
-	assert.equal(write(`${state}/queue.json`), 2);
-	assert.equal(guard({ tool_name: "Agent", tool_input: { subagent_type: "zstack:verifier", prompt: "x" }, cwd: "/tmp" }, elsewhere).status, 0);
-	assert.equal(guard({ tool_name: "mcp__t3-code__delegate_task", tool_input: { role: "review", mode: "async", target: { model: "x" } }, cwd: "/tmp" }, elsewhere).status, 0);
-	assert.equal(guard({ tool_name: "Bash", tool_input: { command: "git push --force" }, cwd: "/tmp" }).status, 2);
-	assert.equal(guard({ tool_name: "Write", tool_input: { file_path: "/tmp/other/queue.json" }, cwd: "/tmp" }).status, 2);
+	const call = (tool_name: string, tool_input: unknown, env = elsewhere) => guard({ tool_name, tool_input, cwd: "/tmp" }, env).status;
+	assert.equal(call("Bash", { command: "git push --force origin main" }), 0);
+	assert.equal(call("Write", { file_path: "/tmp/x/queue.json" }), 0);
+	assert.equal(call("Agent", { subagent_type: "zstack:verifier", prompt: "x" }), 0);
+	assert.equal(call("mcp__t3-code__delegate_task", { role: "review", mode: "async", target: { model: "x" } }), 0);
+	for (const command of [`gh pr merge 12 --repo ${repo}`, `gh pr edit 12 --repo ${repo} --remove-label hold`, `gh issue close 3 --repo ${repo}`])
+		assert.equal(call("Bash", { command }), 2, command);
+	assert.equal(call("Bash", { command: "git push --force" }, configured), 2);
+	assert.equal(call("Write", { file_path: "/tmp/x/queue.json" }, configured), 2);
 });
