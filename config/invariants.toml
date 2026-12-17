@@ -25,7 +25,7 @@ test = "model/Queue.tla::HeldNeverStarted"
 [[invariant]]
 id = "turn-ends-verified"
 text = '''Your turn does not end while your open PR's head has no verdict. Have the verifier check the head and wait for its answer inside the turn; fix what it finds, push, and have the new head checked. The verifier records its verdict itself with `queue.py verified`, and you never do. Only an answer with no diff skips this.'''
-enforced = "`queue.py release --hook` holds an unverified turn, `queue.py reconcile` requeues an unverified open PR, and `queue.py verified` refuses a verdict from the item's own thread"
+enforced = "`queue.py reconcile` requeues an unverified open PR when a thread ends, and `queue.py verified` refuses a verdict from the item's own thread"
 test = "model/Queue.tla::ATurnEndsVerified"
 
 [[invariant]]
