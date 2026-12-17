@@ -1,6 +1,6 @@
 ### Pull requests
 
-Three jobs: **Open** ends every change, and the invariant `merge-verified` decides who merges it. **Land** runs only when asked. **Verify** gives a verdict on someone else's PR (a review), and is Land's verify step for them. A review launch runs as role `coding`, and the `verifier` does all of its verification.
+Three jobs: **Open** ends every change, and the invariant `merge-verified` decides who merges it. **Land** runs only when asked. **Verify** gives a verdict on someone else's PR (a review), and is Land's verify step for them. A review launch runs as role `main`, and the `verifier` does all of its verification.
 
 ## Open
 
@@ -12,7 +12,7 @@ Three jobs: **Open** ends every change, and the invariant `merge-verified` decid
 
 **Clean the diff.** Remove narrating comments, guards for impossible states, dead compatibility paths, and edits outside the stated scope.
 
-**Verify it cold.** Spawn the `verifier` (onigiri-mode's Subagents). Fix the real findings, and note dismissals with the reason in the description.
+**Verify it cold.** Spawn the `verifier` (`zstack` Subagents). Have `coding` fix the real findings, and note dismissals with the reason in the description.
 
 **Title.** `type(scope): subject`, short and imperative, naming a real symbol when one carries the change.
 

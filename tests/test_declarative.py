@@ -25,12 +25,12 @@ def tracked(*globs):
 
 
 def prose():
-    return [f for f in tracked("skills/*.md", "skills/**/*.md", "agents/*.md", "pi/prompts/*.md", "AGENTS.md")
+    return [f for f in tracked("skills/*.md", "skills/**/*.md", "agents/*.md", "AGENTS.md")
             if not f.startswith(VERBATIM)]
 
 
 def code():
-    return [f for f in tracked("queue.py", "pi/*.ts", "pi/**/*.ts", "hooks/*") if not f.endswith(".md")]
+    return [f for f in tracked("queue.py", "hooks/*") if not f.endswith(".md")]
 
 
 def restated(text, pol, repo=False):
@@ -40,9 +40,8 @@ def restated(text, pol, repo=False):
              "patent.private_repo": [pol["patent"]["private_repo"]]}
     if repo:
         words["merge.repo"] = [pol["merge"]["repo"]]
-    for v in pol["models"].values():
-        for s in v if isinstance(v, list) else [v]:
-            words.setdefault("models", []).append(s["model"])
+    for s in pol["models"].values():
+        words.setdefault("models", []).append(s["model"])
     for key, vals in words.items():
         for v in vals:
             for m in re.finditer(rf"(?<![\w/.-]){re.escape(v)}(?![\w/-])", text, re.I):
@@ -65,7 +64,7 @@ class Invariants(unittest.TestCase):
         self.assertEqual([r["id"] for r in INV["stack"]],
                          ["merge-verified", "held", "turn-ends-verified", "one-thread", "one-launch", "warm", "own-controls", "publish"])
         self.assertEqual([r["id"] for r in INV["repo"]], ["patent", "text", "issue-close", "teammates"])
-        self.assertIn("`config/invariants.toml`", (PKG / "skills" / "onigiri-mode" / "SKILL.md").read_text())
+        self.assertIn("`config/invariants.toml`", (PKG / "skills" / "zstack" / "SKILL.md").read_text())
 
     def test_every_invariant_names_where_it_is_enforced_and_a_test_that_exists(self):
         for r in INV["stack"] + INV["repo"]:
@@ -105,9 +104,11 @@ class Invariants(unittest.TestCase):
             policy.render(INV, ["nope"])
 
     def test_an_entry_names_config_keys_and_the_reader_fills_them_in(self):
-        for f in ("config/invariants.toml", "config/repos/acme/app/invariants.toml"):
-            body = "\n".join(x for x in (PKG / f).read_text().splitlines() if not x.startswith("#"))
-            self.assertEqual([f"{t!r} restates {k}" for k, t in restated(body, POLICY, repo=True)], [], f)
+        body = "\n".join(x for x in (PKG / "config" / "invariants.toml").read_text().splitlines() if not x.startswith("#"))
+        self.assertEqual([f"{t!r} restates {k}" for k, t in restated(body, POLICY, repo=True)], [], "config/invariants.toml")
+        cfg = policy.read_toml(PKG / "config" / "zstack.toml")["repos"]["acme/app"]
+        for row in cfg.get("invariant", []) + cfg.get("guidance", []):
+            self.assertEqual([f"{t!r} restates {k}" for k, t in restated(row["text"], POLICY, repo=True)], [], row["id"])
         full = policy.render(INV)
         self.assertNotIn("{", full)
         for want in ("waits for Robin, as does any PR labelled `needs-review`", "an issue labelled preapproved, or a task",
@@ -134,7 +135,7 @@ class Invariants(unittest.TestCase):
 class NoRestatedValues(unittest.TestCase):
     def test_skills_name_config_keys_instead_of_values(self):
         found = [f"{f}: {t!r} restates {k}" for f in prose() for k, t in restated((PKG / f).read_text(), POLICY)]
-        self.assertEqual(found, [], "name the the config key instead of its value")
+        self.assertEqual(found, [], "name the config key instead of its value")
 
     def test_code_reads_config_keys_instead_of_values(self):
         found = [f"{f}: {t!r} restates {k}" for f in code() for k, t in restated((PKG / f).read_text(), POLICY, repo=True)]
@@ -162,26 +163,21 @@ class NoRestatedValues(unittest.TestCase):
 
 
 class Harness(unittest.TestCase):
-    PI = re.compile(r"@earendil-works/|pi-coding-agent")
     CLAUDE = re.compile(r"CLAUDE_PLUGIN_ROOT|tool_name|tool_input")
-    PI_ADAPTERS = ("pi/",)
     CLAUDE_ADAPTERS = ("hooks/hooks.json", "hooks/guard.ts", ".claude-plugin/")
 
     def test_only_an_adapter_names_its_harness(self):
         wrong = []
-        for f in tracked("queue.py", "pi/*.ts", "pi/**/*.ts", "hooks/*", "config/*", ".claude-plugin/*"):
+        for f in tracked("queue.py", "hooks/*", "config/*", ".claude-plugin/*"):
             text = (PKG / f).read_text()
-            if self.PI.search(text) and not f.startswith(self.PI_ADAPTERS):
-                wrong.append(f"{f} imports pi, and is not a pi adapter")
             if self.CLAUDE.search(text) and not f.startswith(self.CLAUDE_ADAPTERS):
                 wrong.append(f"{f} names Claude Code's hook input, and is not a Claude Code adapter")
         self.assertEqual(wrong, [])
 
-    def test_each_adapter_calls_the_one_guard(self):
-        for f in ("pi/rule-guard.ts", "hooks/guard.ts"):
-            text = (PKG / f).read_text()
-            self.assertRegex(text, r'from "(\./|\.\./hooks/)host\.ts"', f)
-            self.assertNotIn("checkBash", text, f)
+    def test_the_guard_adapter_calls_the_one_guard(self):
+        text = (PKG / "hooks/guard.ts").read_text()
+        self.assertRegex(text, r'from "\./host\.ts"')
+        self.assertNotIn("checkBash", text)
 
 
 class Parts(unittest.TestCase):
@@ -189,14 +185,11 @@ class Parts(unittest.TestCase):
                         r"|patent_push|wake\.py")
 
     def test_the_code_names_no_file_that_is_gone(self):
-        wrong = [f"{f}: {m.group(0)}" for f in tracked("queue.py", "pi/*", "pi/**", "hooks/*", ".claude-plugin/*", "package.json")
+        wrong = [f"{f}: {m.group(0)}" for f in tracked("queue.py", "hooks/*", ".claude-plugin/*")
                  for m in self.OTHERS.finditer((PKG / f).read_text())]
         self.assertEqual(wrong, [], "the queue, the config, the holds file and the wake are all queue.py")
 
-    def test_both_manifests_load_only_the_stack(self):
-        pi = json.loads((PKG / "package.json").read_text())["pi"]
-        paths = [x for v in pi.values() for x in v]
-        self.assertTrue(all(x.startswith(("./pi/", "./skills")) and (PKG / x).exists() for x in paths), paths)
+    def test_the_plugin_manifest_loads_only_the_stack(self):
         plugin = json.loads((PKG / ".claude-plugin" / "plugin.json").read_text())
         self.assertEqual(set(plugin), {"name", "version", "description"})
         hooks = (PKG / "hooks" / "hooks.json").read_text()
@@ -213,7 +206,7 @@ class NoVerifiedComment(unittest.TestCase):
         rx = re.compile(r"(?<!queue\.py )verified <|verified comment|verified-comment|`verified <sha>`|post (the|its) verdict on the PR", re.I)
         rendered = policy.render(INV)
         hits = [f"config/invariants.toml: {m.group(0)}" for m in rx.finditer(rendered)]
-        for f in [*prose(), "README.md", "pi/README.md", "hooks/README.md"]:
+        for f in [*prose(), "README.md", "hooks/README.md"]:
             hits += [f"{f}: {m.group(0)}" for m in rx.finditer((PKG / f).read_text())]
         self.assertEqual(hits, [])
         self.assertIn("queue.py verified", next(r["text"] for r in INV["stack"] if r["id"] == "turn-ends-verified"))
