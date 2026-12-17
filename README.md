@@ -39,7 +39,7 @@ Each seat in `[models]` (`main`, `designer`, `coding`, `verifier`) sets `provide
 
 ## Independent pickup and maintenance
 
-A waiting PR that still needs its thread’s work gets at most one automatic follow-up for each PR and remote head. If that follow-up ends without changing the head, the item waits for the owner; `queue.py approve <id>` permits another attempt, as does a new remote head. Rechecking a waiting item does not consume an attempt.
+Each queue item gets one automatic follow-up while its PR head stays unchanged. Only a started thread counts. The queue waits if that attempt leaves the same head blocked. A different head from the last attempt or an explicit `queue.py approve <id>` allows another follow-up. The queue still checks for merges and closure.
 
 For queues with many waiting PRs, schedule these commands independently instead of the combined `pass`:
 
