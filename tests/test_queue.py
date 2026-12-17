@@ -344,7 +344,7 @@ class Launch(Case):
         said = queue.brief(self.pol, self.briefed[0])
         for want in ("# a", "Fix the parser", f"{PKG}/queue.py verified a <pr number> <head sha> auto", f"{PKG}/queue.py complete a`",
                      "one line under `say`", "That line decides what you do, whatever else the verifier wrote", "ZSTACK_REPO=acme/app ",
-                     "they are yours to judge:\n- You write the code and a short test plan",
+                     "## Invariants", "Judgment guidance:\n- You write the code and a short test plan",
                      "\n- No invented limits: a restriction must trace to Robin's words", "\n- Never revert a PR, except"):
             self.assertIn(want, said)
         self.assertNotIn("{", said)
@@ -2195,7 +2195,14 @@ class Pass(Case):
             self.assertEqual(calls[0]["argv"], ["thread", "start", str(clone), "-", "--title", "a", "--provider", provider, "--model", model,
                                                 "--worktree", "origin/trunk", "--json"])
             self.assertEqual(calls[0]["stdin"], queue.brief(self.pol, up))
+            self.assertIn("## Invariants", calls[0]["stdin"])
             self.assertEqual(calls[1]["argv"], ["thread", "show", "mcp:1", "--messages", "0", "--json"])
+            wt = self.root / "wt"
+            wt.mkdir()
+            with patch.object(queue, "t3", side_effect=[{"threadId": "mcp:2"}, {"thread": {"worktreePath": str(wt)}}]), \
+                    patch.object(queue, "warm") as warmed:
+                self.assertEqual(LAUNCH(self.pol, up), ("mcp:2", str(wt)))
+                warmed.assert_called_once_with(self.pol, str(wt))
             for name, option in (("claudeAgent", "effort=medium"), ("codex", "reasoningEffort=medium")):
                 with patch.dict(main, provider=name, effort="medium"):
                     LAUNCH(self.pol, up)

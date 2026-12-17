@@ -1,6 +1,6 @@
 # zstack
 
-A drop-in structured workflow for coding agents in T3 Code, configured from one file (`zstack.toml`). It runs only in repos you configure, and hooks apply only when enabled in that file, so ordinary coding in other repos is untouched.
+A drop-in, harness-agnostic workflow for coding agents, configured from one file (`zstack.toml`). No global editor/CLI plugin or session hooks — ordinary coding in repos you do not configure is completely untouched, and configured repos work identically across any provider.
 
 Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack) by Lauren Tan. `PROVENANCE.md` records what changed and why.
 
@@ -17,31 +17,23 @@ Every task — manual input or auto-picked from the queue (with or without preap
 
 ## How it fits together
 
-- **One config file (`zstack.toml`).** Point `ZSTACK_CONFIG` at your file (or a folder containing `zstack.toml`). It holds `[models]`, opt-in `[hooks]`, `[run]`, `[wake]`, and each `[repos."owner/name"]` table (with its clone/state paths, `labels`, optional `other_labels` for labels owned by peer machines, `people`, `merge`, `issues`, `review`, optional `patent`, optional per-repo `hooks`, and optional `[[repos."owner/name".invariant]]` and `[[repos."owner/name".guidance]]` entries). `config/zstack.toml` is a complete example.
-- **Inert outside configured repos.** Every hook checks `queue.py here --hook <name>` first. Outside a clone of a repo listed under `[repos]`, or when that hook is not enabled under `[hooks]` (or `[repos."owner/name".hooks]`), it exits 4 and does nothing.
+- **One config file (`zstack.toml`).** Point `ZSTACK_CONFIG` at your file (or a folder containing `zstack.toml`). It holds `[models]`, `[run]`, `[wake]`, and each `[repos."owner/name"]` table (with its clone/state paths, `labels`, optional `other_labels` for labels owned by peer machines, `people`, `merge`, `issues`, `review`, optional `patent`, and optional `[[repos."owner/name".invariant]]` and `[[repos."owner/name".guidance]]` entries). `config/zstack.toml` is a complete example.
+- **No global plugin.** Skills are plain folders under `skills/` (symlink them into your skills directory). Nothing hooks into unrelated repos.
+- **Provider-agnostic enforcement.** `queue.py launch` warms the new worktree copy-on-write and embeds the rendered invariants directly in the thread's brief. `hooks/pre-push` enforces publishing invariants at git push time. `queue.py gate`, `queue.py verified`, and `queue.py pass` enforce verified merges at the queue boundary.
 - **The invariants.** Universal invariants ship in `config/invariants.toml`; each repo adds its own in `zstack.toml`. Every invariant names where it is enforced and what proves it: the five queue-state invariants are properties of `model/Queue.tla` (each with a mutant that breaks it), and the rest are tests.
 - **The queue (`queue.py`).** One program per machine, accepting manual tasks (`queue.py add`, with optional `--preapproved`) and auto-picking assigned issues and review requests. Its state machine is model-checked in `model/Queue.tla`.
 - **The pass (`queue.py pass`, or split `pickup` and `maintain`).** Reconciles running threads, settles waiting PRs, merges verified heads that are allowed to merge (including GitHub merge queues), and launches `models.main` threads up to `run.threads` while disk stays above `run.disk_floor_gb`.
-- **The guard (`hooks/`).** When `hooks.guard = true` in a configured repo, blocks force-pushes, hook skips, unverified merges, queue tampering, label edits, and delegate calls that don't match `[models]` or `mode: "wait"`. `hooks/README.md` lists every rule.
-- **Pre-push and updates.** `hooks/pre-push` enforces publishing invariants on the clone; `queue.py update` fast-forwards the checkout to `origin/main` and updates the installed Claude Code plugin.
+- **Updates.** `queue.py update` fast-forwards the checkout to `origin/main`.
 
-## Install
+## Install and configure
 
-As a Claude Code plugin, which T3 Code threads load:
+Needs `git`, `gh`, and `python3` 3.9 or newer on `PATH` (`queue.py` uses `tomllib`, else the vendored `vendor/tomli`).
 
-```bash
-claude plugin marketplace add /path/to/zstack
-claude plugin install zstack@zstack
-```
-
-Needs `node`, `git`, `gh`, and `python3` 3.9 or newer on `PATH` (`queue.py` uses `tomllib`, else the vendored `vendor/tomli`).
-
-## Configure and set up a machine
-
-1. Copy `config/zstack.toml` to a private location (for example `~/.config/zstack/zstack.toml`), edit `[models]`, `[hooks]`, `[run]`, `[wake]`, and `[repos]`, and set `ZSTACK_CONFIG` in `~/.claude/settings.json` (`env`) and your shell profile. Run `./queue.py check`.
-2. Ensure `merge.gate_check` names the required CI check and the repo has the labels named by `merge.hold_label`, `merge.review_label`, and `merge.preapproved_labels`.
-3. Link the pre-push hook into each configured clone: `ln -s <zstack>/hooks/pre-push <clone>/.git/hooks/pre-push`.
-4. Add each clone to T3 Code as a project, set `run.t3`, and optionally schedule `<zstack>/queue.py update && <zstack>/queue.py pass` (or independent `pickup` and `maintain`).
+1. Symlink the skills you want from `skills/` into your harness's skills directory (for example `~/.claude/skills/`).
+2. Copy `config/zstack.toml` to a private location (for example `~/.config/zstack/zstack.toml`), edit `[models]`, `[run]`, `[wake]`, and `[repos]`, and set `ZSTACK_CONFIG` in your shell profile. Run `./queue.py check`.
+3. Ensure `merge.gate_check` names the required CI check and the repo has the labels named by `merge.hold_label`, `merge.review_label`, and `merge.preapproved_labels`.
+4. Link the pre-push hook into each configured clone: `ln -s <zstack>/hooks/pre-push <clone>/.git/hooks/pre-push`.
+5. Add each clone to T3 Code as a project, set `run.t3`, and optionally schedule `<zstack>/queue.py update && <zstack>/queue.py pass` (or independent `pickup` and `maintain`).
 
 Each seat in `[models]` (`main`, `designer`, `coding`, `verifier`) sets `provider`, `model`, and optional `effort` (`"low"`, `"medium"`, or `"high"`). `queue.py targets` prints the T3 targets JSON (`effort` for Claude, `reasoningEffort` for Codex).
 

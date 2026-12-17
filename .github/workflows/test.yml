@@ -45,13 +45,6 @@ jobs:
         run: |
           pipx run ruff==0.17.3 check queue.py tests model
           shellcheck hooks/pre-push tests/update.sh tests/queue-model.sh bin/everystate bin/everystate-java
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: rule guard blocks force-push, hook skips, merge-job merges and holds-file writes
-        run: node --test tests/rule-guard.test.ts
-      - name: the Claude Code hook
-        run: node --test tests/claude-hook.test.ts
       - name: queue.py update fast-forwards the package to origin/main or refuses
         run: tests/update.sh
       - uses: actions/cache@v4
@@ -76,7 +69,7 @@ jobs:
           fail=0
           while IFS=: read -r file name; do
             echo "$names" | grep -qx -- "$name" || { echo "$file names \`$name\` but no agent or skill has that name"; fail=1; }
-          done < <(grep -roE '`(zstack|onigiri)-[a-z0-9-]+`' --include='*.md' skills hooks README.md PROVENANCE.md AGENTS.md | tr -d '`' | sort -u)
+          done < <(grep -roE '`(zstack|onigiri)-[a-z0-9-]+`' --include='*.md' skills README.md PROVENANCE.md AGENTS.md | tr -d '`' | sort -u)
           exit $fail
       - name: every skill and playbook the docs name exists
         run: |
@@ -89,9 +82,9 @@ jobs:
             [[ $ref == \*\** ]] && [[ $file =~ $verbatim ]] && continue
             [[ $ref == \*\** ]] && echo "$agents" | grep -qx -- "$name" && continue
             [ -f "skills/$name/SKILL.md" ] || { echo "$file names skill \`$name\` but skills/$name/SKILL.md does not exist"; fail=1; }
-          done < <(grep -roE '\*\*`?[a-z]+(-[a-z]+)*`?\*\*|/skill:[a-z-]+|\.\./[a-z-]+/SKILL\.md|(\.cursor/|\.pi/|\.claude/)?skills/[a-z-]+/' --include='*.md' skills hooks agents README.md PROVENANCE.md AGENTS.md | sort -u)
+          done < <(grep -roE '\*\*`?[a-z]+(-[a-z]+)*`?\*\*|/skill:[a-z-]+|\.\./[a-z-]+/SKILL\.md|(\.cursor/|\.pi/|\.claude/)?skills/[a-z-]+/' --include='*.md' skills agents README.md PROVENANCE.md AGENTS.md | sort -u)
           while IFS=: read -r file ref; do
             name=$(echo "$ref" | sed -E 's#^playbooks/##; s#\.md$##; s#^\(`##; s#`\)$##')
             [ -f "skills/zstack/playbooks/$name.md" ] || { echo "$file names playbook \`$name\` but skills/zstack/playbooks/$name.md does not exist"; fail=1; }
-          done < <({ grep -roE 'playbooks/[a-z-]+\.md' --include='*.md' skills hooks agents README.md PROVENANCE.md AGENTS.md || true; grep -HoE '\(`[a-z-]+`\)' skills/zstack/SKILL.md || true; } | sort -u)
+          done < <({ grep -roE 'playbooks/[a-z-]+\.md' --include='*.md' skills agents README.md PROVENANCE.md AGENTS.md || true; grep -HoE '\(`[a-z-]+`\)' skills/zstack/SKILL.md || true; } | sort -u)
           exit $fail
