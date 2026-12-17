@@ -201,10 +201,15 @@ def validate_hooks(where, sec):
 def validate_repo(name, data):
     if not isinstance(data, dict):
         raise Refused(f"repos.{name} must be an owner/name table")
-    allowed = set(PLACE) | set(REPO) | {"hooks", "invariant", "guidance"}
+    allowed = set(PLACE) | set(REPO) | {"other_labels", "hooks", "invariant", "guidance"}
     for k in data.keys() - allowed:
         raise Refused(f"unknown key {name}.{k}")
     table(f'repos."{name}"', {k: v for k, v in data.items() if k in PLACE}, PLACE)
+    if "other_labels" in data:
+        if not names(data["other_labels"]):
+            raise Refused(f'repos."{name}".other_labels must be a list of distinct label names, not {data["other_labels"]!r}')
+        if both := sorted(set(data["labels"]) & set(data["other_labels"])):
+            raise Refused(f'repos."{name}".other_labels overlaps labels on {both[0]}, so two machines would take one item')
     if "hooks" in data:
         validate_hooks(f'repos."{name}".hooks', data["hooks"])
     for sec_name, spec in REPO.items():
@@ -292,11 +297,12 @@ def load(want=None):
     name = pick(list(data["repos"]), want)
     place = data["repos"][name]
     root = (os.environ.get("ONIGIRI_ROOT") or place["root"]).rstrip("/")
+    other = place.get("other_labels", [])
     return {"schema": 1, **{k: data[k] for k in MACHINE}, "hooks": hooks_for(data, place),
             **{k: place[k] for k in REPO if k in place},
             "merge": {"repo": name, **place["merge"]}, "repos": known,
             "host": {"clone": place["clone"], "root": root, "repos": list(data["repos"]),
-                     "labels": place["labels"], "unlabelled": place["unlabelled"], "all_labels": sorted(set(place["labels"]))}}
+                     "labels": place["labels"], "unlabelled": place["unlabelled"], "all_labels": sorted(set(place["labels"]) | set(other))}}
 
 
 def keys(where, d, want, optional=()):
