@@ -45,7 +45,7 @@ class Forge:
             p = self.prs[int(a[2])]
             return 0, json.dumps({"number": int(a[2]), "state": p.get("state", "OPEN"), "headRefOid": p["head"], "isDraft": p.get("draft", False),
                                   "headRefName": p.get("branch") or f"pr-{a[2]}", "baseRefName": "main", "isCrossRepository": p.get("fork", False),
-                                  "mergeable": p.get("mergeable", "MERGEABLE"), "closedAt": p.get("closedAt"),
+                                  "mergeable": p.get("mergeable", "MERGEABLE"), "closedAt": p.get("closedAt"), "title": f"t{a[2]}",
                                   "labels": [{"name": x} for x in p.get("labels", [])],
                                   "statusCheckRollup": [{"name": M["gate_check"], "conclusion": p.get("ci", "SUCCESS")}, *p.get("more", [])]}), ""
         if a[:2] == ("pr", "list"):
@@ -2212,6 +2212,79 @@ class Pass(Case):
             git("remote", "set-url", "origin", str(self.root / "nowhere"), cwd=clone)
             with self.assertRaisesRegex(queue.Refused, "git fetch origin failed"):
                 LAUNCH(self.pol, up)
+
+
+class Adopt(Case):
+    waiting, settle, merges = Approve.waiting, Approve.settle, Approve.merges
+
+    def setUp(self):
+        super().setUp()
+        self.pol["run"]["threads"] = 9
+
+    def adopt(self, pr=40, thread="t-own", labels=()):
+        self.pr_open(pr, labels=labels)
+        with patch.dict(os.environ, {queue.THREAD_VAR: thread}):
+            return queue.adopt(self.pol, pr)
+
+    def verify(self, said, pr=40, thread="t-verifier"):
+        with patch.dict(os.environ, {queue.THREAD_VAR: thread}):
+            return queue.verified(self.pol, f"app-pr-{pr}", pr, H1, said)
+
+    def test_an_adopted_pr_merges_once_another_thread_passes_its_head_as_auto(self):
+        got = self.adopt()
+        self.assertEqual((got["id"], got["adopted"]), ("app-pr-40", "waiting"))
+        it = self.file()["waiting"]["app-pr-40"]
+        self.assertEqual((it["kind"], it["pr"], it["thread"], it["preapproved"], it["worktree"]), ("pr", 40, "t-own", False, None))
+        with self.assertRaisesRegex(queue.Refused, "verifier has not passed"):
+            queue.gate(self.pol, 40, H1)
+        with self.assertRaisesRegex(queue.Refused, "own thread"):
+            self.verify("auto", thread="t-own")
+        self.verify("auto")
+        self.assertEqual(queue.gate(self.pol, 40, H1), {"merge": 40, "head": H1})
+        self.assertEqual(queue.step(self.pol)["cleared"], [{"id": "app-pr-40", "why": "PR 40 merged"}])
+        self.assertEqual(self.merges(), ["40"])
+
+    def test_an_adopted_pr_waits_for_the_owner_on_review_unless_its_pr_carries_a_preapproved_label(self):
+        self.adopt()
+        self.verify("review")
+        self.assertEqual(self.settle("app-pr-40"), ("waiting", "PR 40 waits for the owner: it needs a person's review"))
+        got = self.adopt(pr=41, labels=[M["preapproved_labels"][0]])
+        self.assertEqual(got["adopted"], "preapproved")
+        self.verify("review", pr=41)
+        self.assertEqual(self.settle("app-pr-41"), ("done", "PR 41 merged"))
+
+    def test_adopt_takes_only_an_open_pr_of_the_repo_that_no_item_holds_and_is_idempotent_for_its_thread(self):
+        self.waiting("a", pr=40)
+        with self.assertRaisesRegex(queue.Refused, "already an item's"):
+            self.adopt(pr=40)
+        self.assertEqual(self.adopt(pr=41)["adopted"], "waiting")
+        self.assertEqual(self.adopt(pr=41)["adopted"], "already")
+        with self.assertRaisesRegex(queue.Refused, "already an item's"):
+            self.adopt(pr=41, thread="t-other")
+        self.forge.prs[42] = {"head": H1, "state": "CLOSED"}
+        with patch.dict(os.environ, {queue.THREAD_VAR: "t-own"}), self.assertRaisesRegex(queue.Refused, "nothing to adopt"):
+            queue.adopt(self.pol, 42)
+        self.forge.prs[43] = {"head": H1, "fork": True}
+        with patch.dict(os.environ, {queue.THREAD_VAR: "t-own"}), self.assertRaisesRegex(queue.Refused, "nothing to adopt"):
+            queue.adopt(self.pol, 43)
+
+    def test_the_turn_end_hook_holds_the_adopting_thread_until_its_head_has_a_verdict(self):
+        self.adopt()
+        with patch.dict(os.environ, {queue.THREAD_VAR: "t-own"}), self.assertRaisesRegex(queue.Unfinished, "no verdict for its current head"):
+            queue.release(self.pol, hook=True)
+        self.verify("review")
+        with patch.dict(os.environ, {queue.THREAD_VAR: "t-own"}):
+            self.assertEqual(queue.release(self.pol, hook=True), {"released": None})
+            self.assertEqual(queue.release(self.pol, died=True), {"released": None})
+        self.assertNotIn("died", self.file()["waiting"]["app-pr-40"])
+
+    def test_an_adopted_pr_whose_thread_ended_never_goes_back_to_tasks(self):
+        self.adopt()
+        self.forge.prs[40]["mergeable"] = "CONFLICTING"
+        self.status["t-own"] = "completed"
+        with self.trees():
+            self.assertEqual(self.settle("app-pr-40")[0], "waiting")
+        self.assertEqual((self.file()["tasks"], self.briefed), ({}, []))
 
 
 class Cli(Case):

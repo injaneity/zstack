@@ -28,6 +28,13 @@ sed -e 's/^  Machines = {"mac", "linux"}$/  Machines = {"mac"}/' -e 's/^  NoTree
 grep -q "Model checking completed. No error has been found." "$tmp/out" ||
   { tail -40 "$tmp/out"; echo "FAIL  settlement with a timed out removal"; exit 1; }
 echo "ok    a timed out removal leaves other merged waits free to settle"
+mkdir "$tmp/adopt" && cp "$src/model/Queue.tla" "$tmp/adopt/"
+sed -e 's/^  Machines = {"mac", "linux"}$/  Machines = {"mac"}/' -e 's/^  Adopted = {}$/  Adopted = {"i2"}/' "$src/model/Queue.cfg" > "$tmp/adopt/Queue.cfg"
+[ "$(grep -cxE '  (Machines = \{"mac"\}|Adopted = \{"i2"\})' "$tmp/adopt/Queue.cfg")" = 2 ] || { echo "FAIL  model/Queue.cfg has no Machines and Adopted lines to set"; exit 1; }
+(cd "$tmp/adopt" && "$checker" -workers auto -metadir meta -config Queue.cfg Queue.tla) > "$tmp/out" 2>&1
+grep -q "Model checking completed. No error has been found." "$tmp/out" ||
+  { tail -40 "$tmp/out"; echo "FAIL  everystate did not pass model/Queue.cfg with an adopted PR"; exit 1; }
+echo "ok    model/Queue.cfg with an adopted PR: $(grep -E 'distinct states found' "$tmp/out" | tail -1)"
 mkdir "$tmp/resume" && cp "$src/model/Queue.tla" "$tmp/resume/"
 sed -e 's/^  Machines = {"mac", "linux"}$/  Machines = {"mac"}/' -e 's/^  Resumes = {}$/  Resumes = {"i1", "i2", "i3"}/' -e 's/^  Retries = {}$/  Retries = {"i1"}/' \
   -e 's/^  Fills = {}$/  Fills = {"mac"}/' -e 's/^  Idles = {}$/  Idles = {"i1", "i2", "i3"}/' "$src/model/Queue.cfg" > "$tmp/resume/Queue.cfg"
