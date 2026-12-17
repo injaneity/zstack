@@ -53,8 +53,8 @@ class Policy(unittest.TestCase):
                          {k: project[k] for k in ("people", "patent", "issues", "review")})
         self.assertEqual(dump["merge"], {"repo": "acme/app", **project["merge"]})
         self.assertEqual(dump["repos"], ["acme/app"])
-        self.assertEqual(dump["host"], {"clone": "~/work/app", "root": "~/zstack/acme/app", "repos": ["acme/app"], "roots": ["~/zstack/acme/app"],
-                                        "labels": [], "unlabelled": True, "all_labels": []})
+        self.assertEqual(dump["host"], {"clone": "~/work/app", "root": "~/zstack/acme/app", "repos": ["acme/app"], "labels": [], "unlabelled": True,
+                                        "all_labels": []})
         self.env["ONIGIRI_ROOT"] = "/somewhere/else/"
         self.assertEqual(self.run_("get", "host.root").stdout, "/somewhere/else\n")
 
@@ -154,10 +154,22 @@ class Policy(unittest.TestCase):
     def test_check_refuses_a_clone_whose_commits_would_carry_no_identity(self):
         clone = self.pkg.parent / "nameless"
         subprocess.run(["git", "init", "-q", str(clone)], check=True)
+        subprocess.run(["git", "-C", str(clone), "remote", "add", "origin", "git@github.com:acme/app.git"], check=True)
         self.edit('clone = "~/work/app"', f'clone = "{clone}"')
         self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
         self.assertIn("has no git user.email", self.run_("check").stderr)
         subprocess.run(["git", "-C", str(clone), "config", "--local", "user.email", "dev@example.com"], check=True)
+        self.assertEqual(self.run_("check").returncode, 0)
+
+    def test_check_refuses_a_clone_whose_origin_is_not_its_repo(self):
+        clone = self.pkg.parent / "elsewhere"
+        subprocess.run(["git", "init", "-q", str(clone)], check=True)
+        subprocess.run(["git", "-C", str(clone), "config", "--local", "user.email", "dev@example.com"], check=True)
+        self.edit('clone = "~/work/app"', f'clone = "{clone}"')
+        self.assertIn("is not a clone of acme/app", self.run_("check").stderr)
+        subprocess.run(["git", "-C", str(clone), "remote", "add", "origin", "https://github.com/acme/other.git"], check=True)
+        self.assertIn("is not a clone of acme/app", self.run_("check").stderr)
+        subprocess.run(["git", "-C", str(clone), "remote", "set-url", "origin", "git@github.com:Acme/App.git"], check=True)
         self.assertEqual(self.run_("check").returncode, 0)
 
     def test_a_repo_with_no_patent_hold_leaves_it_out_and_pushes_freely(self):

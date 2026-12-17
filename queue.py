@@ -234,8 +234,8 @@ def repos():
     return found
 
 
-def origin():
-    r = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True, env=NO_GIT_ENV)
+def origin(where="."):
+    r = subprocess.run(["git", "-C", where, "remote", "get-url", "origin"], capture_output=True, text=True, env=NO_GIT_ENV)
     m = re.search(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?\s*$", r.stdout) if r.returncode == 0 else None
     return m.group(1) if m else None
 
@@ -291,7 +291,6 @@ def load(want=None):
     return {"schema": 1, **{k: machine[k] for k in MACHINE}, **{k: project[k] for k in REPO if k in project},
             "merge": {"repo": name, **project["merge"]}, "repos": known,
             "host": {"clone": place["clone"], "root": root, "repos": [by[x.lower()] for x in machine["repos"]],
-                     "roots": sorted({(root if v is place else v["root"]).rstrip("/") for v in machine["repos"].values()}),
                      "labels": place["labels"], "unlabelled": place["unlabelled"], "all_labels": sorted(every)}}
 
 
@@ -416,6 +415,8 @@ def config_command(argv):
         for name in every:
             invariants(want=name)
             clone = os.path.expanduser(load(name)["host"]["clone"])
+            if os.path.isdir(clone) and (origin(clone) or "").lower() != name.lower():
+                raise Refused(f"{clone} is not a clone of {name}: its origin must be that repo, or its threads' hooks do not run")
             who = subprocess.run(["git", "-C", clone, "config", "--get", "user.email"], capture_output=True, text=True).stdout
             if os.path.isdir(clone) and not who.strip():
                 raise Refused(f"{clone} has no git user.email, so a commit there carries this machine's address: set one the forge knows")

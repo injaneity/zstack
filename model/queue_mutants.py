@@ -217,13 +217,19 @@ M = [
     (
         "end-a-turn-unverified",
         "a thread's turn ends while its open PR's head has no verdict",
-        [('/\\ (up \\/ i \\in NoTree) /\\ ~Unverified(i)', '/\\ (up \\/ i \\in NoTree)')],
+        [('(i \\in InScope => (up \\/ i \\in NoTree) /\\ ~Unverified(i))', '(i \\in InScope => (up \\/ i \\in NoTree))')],
+        "ATurnEndsVerified",
+    ),
+    (
+        "end-a-turn-outside-a-configured-repo",
+        "a thread's worktree is not a clone of its configured repo, so its turn-end hook never runs",
+        [("InScope == Items", "InScope == {}")],
         "ATurnEndsVerified",
     ),
     (
         "end-a-turn-when-the-forge-is-down",
         "a turn ends because the PR could not be read, though its head has no verdict",
-        [('/\\ (up \\/ i \\in NoTree) /\\ ~Unverified(i)', '/\\ ~(up /\\ Unverified(i))')],
+        [('(i \\in InScope => (up \\/ i \\in NoTree) /\\ ~Unverified(i))', '(i \\in InScope => ~(up /\\ Unverified(i)))')],
         "ATurnEndsVerified",
     ),
     (
