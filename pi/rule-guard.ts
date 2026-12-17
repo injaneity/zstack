@@ -9,6 +9,6 @@ export default function (pi: ExtensionAPI) {
 			event.toolName === "write" || event.toolName === "edit" ? check("write", String(input.path ?? ""), ctx.cwd) : undefined;
 		return reason ? { block: true, reason } : undefined;
 	});
-	pi.on("agent_end", () => release());
-	pi.on("session_shutdown", () => release());
+	pi.on("agent_end", (_event, ctx) => release(ctx.cwd));
+	pi.on("session_shutdown", (_event, ctx) => release(ctx.cwd));
 }

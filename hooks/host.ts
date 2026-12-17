@@ -28,6 +28,15 @@ function config(): { merge: { hold_label: string; review_label: string; preappro
 	}
 }
 const owned = mergeOwned(dump);
+const mine = ((r) => (r ? new Set(r.map((x) => x.toLowerCase())) : null))(config()?.host.repos);
+
+export function local(dir: string | undefined): boolean {
+	if (!mine || dir === undefined) return true;
+	const named = process.env.ZSTACK_REPO?.toLowerCase();
+	if (named) return mine.has(named);
+	const at = originRepo(dir);
+	return typeof at === "string" && mine.has(at);
+}
 const labels = ((m) => (m ? [m.hold_label, m.review_label, ...m.preapproved_labels] : null))(config()?.merge);
 function readonly(): boolean | undefined {
 	const threads = [process.env[THREAD_VAR], process.env[PARENT_THREAD_VAR]].filter(Boolean);
@@ -60,7 +69,8 @@ function gate(repo: string, pr: number, head: string): string | undefined {
 	}
 }
 
-export function release(): void {
+export function release(cwd?: string): void {
+	if (!local(cwd)) return;
 	try {
 		execFileSync("python3", [QUEUE, "release"], { timeout: 60000, stdio: "ignore" });
 	} catch {}
@@ -88,7 +98,8 @@ function matchesSeat(seat: Target, target: DelegateTarget): boolean {
 	});
 }
 
-export function checkDelegate(tool: string, input: { subagent_type?: unknown; role?: unknown; mode?: unknown; target?: DelegateTarget }): string | undefined {
+export function checkDelegate(tool: string, input: { subagent_type?: unknown; role?: unknown; mode?: unknown; target?: DelegateTarget }, cwd?: string): string | undefined {
+	if (!local(cwd)) return undefined;
 	if (tool === "Agent" || tool === "Task") {
 		const type = String(input.subagent_type ?? "");
 		const role = type.replace(/^zstack:/, "");
@@ -115,5 +126,6 @@ export function checkDelegate(tool: string, input: { subagent_type?: unknown; ro
 }
 
 export function check(tool: "bash" | "write", target: string, cwd: string | undefined): string | undefined {
+	if (!local(cwd)) return undefined;
 	return tool === "bash" ? checkBash(target, owned, host, cwd, owned) : checkWrite(target);
 }

@@ -99,7 +99,8 @@ Leave(m, i, marked, refused) ==
   /\ refusedRerun' = (refusedRerun \/ refused /\ i \notin pr /\ q'[m][i] = "none")
   /\ i \in thread /\ thread' = thread \ {i}
   /\ UNCHANGED <<held, work, startedHeld, needless, jumped, crowded, pending, twoThreads, launchedFull, idle, cleanedLive>>
-TurnEnd(m, i) == q[m][i] = "running" /\ (up \/ i \in NoTree) /\ ~Unverified(i)
+InScope == Items
+TurnEnd(m, i) == q[m][i] = "running" /\ (i \in InScope => (up \/ i \in NoTree) /\ ~Unverified(i))
   /\ endedUnverified' = (endedUnverified \/ Unverified(i)) /\ (\E c \in BOOLEAN, r \in Refusals(i) : Leave(m, i, c, r)) /\ UNCHANGED diedCleared
 Freed(m, i) == q[m][i] = "running" /\ UNCHANGED <<endedUnverified, diedCleared>> /\ \E c \in BOOLEAN, r \in Refusals(i) : Leave(m, i, c, r)
 Die(m, i) == q[m][i] = "running" /\ i \in thread /\ UNCHANGED endedUnverified

@@ -16,6 +16,10 @@ The pre-push hook (`queue.py pre-push`) decides where a held diff is pushed, and
 
 Commands are split into simple commands and stripped of wrappers (`env`, `sudo`, `timeout`, `xargs`, ...) by `shell.ts`. The quoted command of `ssh`, `vm`, `bash -c`, `sh -c` and `eval` is checked too. A here-document body is data unless a shell reads it.
 
+## Where it acts
+
+zstack works only in a session whose directory is a clone of a repo the machine file lists, or whose `ZSTACK_REPO` names one (`queue.py here`, which exits 4 anywhere else). A queue thread always is: `queue.py check` refuses a clone whose `origin` is not its repo, and `model/Queue.tla` checks that a turn ends verified only because of that (`InScope`). Elsewhere zstack does nothing: the session-start, stop and session-end hooks exit at once, and the guard and the helper checks pass every call, so a repo with no zstack config works like any other. A config the guard cannot read counts as here, so a broken config still refuses.
+
 ## Limits
 
 It reads command text. A command built at run time (`eval "$cmd"`, a script file) is not seen, and neither is a write through Python or another interpreter. The pre-push hook and the repo's required checks stay the backstops. Children spawned by the `subagent` tool load the same package, so the guard binds them too.

@@ -58,6 +58,22 @@ class Policy(unittest.TestCase):
         self.env["ONIGIRI_ROOT"] = "/somewhere/else/"
         self.assertEqual(self.run_("get", "host.root").stdout, "/somewhere/else\n")
 
+    def test_here_names_the_repo_only_in_a_clone_the_machine_works_on(self):
+        def at(url, **env):
+            d = Path(tempfile.mkdtemp(dir=self.pkg))
+            subprocess.run(["git", "init", "-q", str(d)], check=True)
+            if url:
+                subprocess.run(["git", "-C", str(d), "remote", "add", "origin", url], check=True)
+            p = subprocess.run([str(self.pkg / "queue.py"), "here"], capture_output=True, text=True, env={**self.env, **env}, cwd=d, timeout=60)
+            return p.returncode, p.stdout
+        self.assertEqual(at("git@github.com:Acme/App.git"), (0, "acme/app\n"))
+        self.assertEqual(at("https://github.com/acme/app"), (0, "acme/app\n"))
+        self.assertEqual(at("git@github.com:acme/other.git"), (4, ""))
+        self.assertEqual(at(None), (4, ""))
+        self.assertEqual(at(None, ZSTACK_REPO="acme/app"), (0, "acme/app\n"))
+        self.env["ZSTACK_CONFIG"] = str(self.pkg / "missing")
+        self.assertEqual(at("git@github.com:acme/app.git")[0], 1)
+
     def test_effort_belongs_to_one_seat(self):
         self.assertEqual(self.run_("seat", "designer:2").stdout, "codex gpt-6.1-terra\n")
         for level in ("low", "medium", "high"):
@@ -138,10 +154,22 @@ class Policy(unittest.TestCase):
     def test_check_refuses_a_clone_whose_commits_would_carry_no_identity(self):
         clone = self.pkg.parent / "nameless"
         subprocess.run(["git", "init", "-q", str(clone)], check=True)
+        subprocess.run(["git", "-C", str(clone), "remote", "add", "origin", "git@github.com:acme/app.git"], check=True)
         self.edit('clone = "~/work/app"', f'clone = "{clone}"')
         self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
         self.assertIn("has no git user.email", self.run_("check").stderr)
         subprocess.run(["git", "-C", str(clone), "config", "--local", "user.email", "dev@example.com"], check=True)
+        self.assertEqual(self.run_("check").returncode, 0)
+
+    def test_check_refuses_a_clone_whose_origin_is_not_its_repo(self):
+        clone = self.pkg.parent / "elsewhere"
+        subprocess.run(["git", "init", "-q", str(clone)], check=True)
+        subprocess.run(["git", "-C", str(clone), "config", "--local", "user.email", "dev@example.com"], check=True)
+        self.edit('clone = "~/work/app"', f'clone = "{clone}"')
+        self.assertIn("is not a clone of acme/app", self.run_("check").stderr)
+        subprocess.run(["git", "-C", str(clone), "remote", "add", "origin", "https://github.com/acme/other.git"], check=True)
+        self.assertIn("is not a clone of acme/app", self.run_("check").stderr)
+        subprocess.run(["git", "-C", str(clone), "remote", "set-url", "origin", "git@github.com:Acme/App.git"], check=True)
         self.assertEqual(self.run_("check").returncode, 0)
 
     def test_a_repo_with_no_patent_hold_leaves_it_out_and_pushes_freely(self):

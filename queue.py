@@ -54,6 +54,8 @@ USAGE = (
     "  queue.py seats                   every role and seat\n"
     "  queue.py get <key>               one config value by dotted key (`merge.repo`): a string or number as is, else JSON\n"
     "  queue.py dump                    the merged config as JSON\n"
+    "  queue.py here                    the repo this directory is a clone of, when this machine works on it (or ZSTACK_REPO);\n"
+    "                                   exits 4 anywhere else, where the session hooks do nothing\n"
     "  queue.py invariants [<id>...]    the invariants as markdown, as a thread reads them; ids name single ones\n"
     "  queue.py warm                    in a new worktree of the clone: share what git ignores in the clone, copy-on-write,\n"
     "                                   and say what\n"
@@ -232,8 +234,8 @@ def repos():
     return found
 
 
-def origin():
-    r = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True, env=NO_GIT_ENV)
+def origin(where="."):
+    r = subprocess.run(["git", "-C", where, "remote", "get-url", "origin"], capture_output=True, text=True, env=NO_GIT_ENV)
     m = re.search(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?\s*$", r.stdout) if r.returncode == 0 else None
     return m.group(1) if m else None
 
@@ -251,6 +253,15 @@ def pick(here, want=None):
     if len(here) == 1:
         return here[0]
     raise Refused(f"this machine works on {', '.join(here)}; set ZSTACK_REPO or run from one of their clones")
+
+
+def here():
+    mine = list(validate_machine(read_toml(machine_file()))["repos"])
+    by, want = {x.lower(): x for x in mine}, os.environ.get("ZSTACK_REPO") or origin()
+    if want and want.lower() in by:
+        return print(by[want.lower()]) or 0
+    print(f"queue: {os.getcwd()} is not a clone of a repo this machine works on ({', '.join(mine)})", file=sys.stderr)
+    return 4
 
 
 def load(want=None):
@@ -404,10 +415,14 @@ def config_command(argv):
         for name in every:
             invariants(want=name)
             clone = os.path.expanduser(load(name)["host"]["clone"])
+            if os.path.isdir(clone) and (origin(clone) or "").lower() != name.lower():
+                raise Refused(f"{clone} is not a clone of {name}: its origin must be that repo, or its threads' hooks do not run")
             who = subprocess.run(["git", "-C", clone, "config", "--get", "user.email"], capture_output=True, text=True).stdout
             if os.path.isdir(clone) and not who.strip():
                 raise Refused(f"{clone} has no git user.email, so a commit there carries this machine's address: set one the forge knows")
         return print(f"queue: {CONFIG} is valid for {', '.join(every)} on {os.path.basename(machine_file())[:-5]}") or 0
+    if argv == ["here"]:
+        return here()
     if argv[:1] == ["invariants"]:
         return print(render(invariants(), argv[1:]), end="") or 0
     if argv == ["warm"]:

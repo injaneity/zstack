@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { local } from "../hooks/host.ts";
 
 export const GUIDELINES = [
 	"Find a tool with `command -v`, `which -a` or `brew --prefix`, or its known install directory. Never `find /`, and never walk a whole home directory to find one.",
@@ -27,11 +28,12 @@ export function boundBash(input: { timeout?: unknown }, seconds: number | undefi
 
 export default function (pi: ExtensionAPI) {
 	const seconds = idleSeconds();
-	pi.on("before_agent_start", (event) => {
+	pi.on("before_agent_start", (event, ctx) => {
+		if (!local(ctx.cwd)) return;
 		const rules = event.systemPromptOptions.promptGuidelines;
 		for (const g of GUIDELINES) if (!rules.includes(g)) rules.push(g);
 	});
-	pi.on("tool_call", (event) => {
-		if (event.toolName === "bash") boundBash(event.input as { timeout?: unknown }, seconds);
+	pi.on("tool_call", (event, ctx) => {
+		if (event.toolName === "bash" && local(ctx.cwd)) boundBash(event.input as { timeout?: unknown }, seconds);
 	});
 }

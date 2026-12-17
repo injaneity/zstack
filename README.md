@@ -24,7 +24,7 @@ claude plugin marketplace add /path/to/zstack
 claude plugin install zstack@zstack
 ```
 
-The plugin is read from that checkout, so a pull updates it.
+The plugin is read from that checkout, so a pull updates it. It acts only in a clone of a repo the machine file lists (`queue.py here`): anywhere else it does nothing, so a repo with no zstack config works like any other.
 
 As a pi package, which the delegates run under:
 
@@ -77,7 +77,7 @@ A host can call `run_pass(policy, pickup_only=True, admit=callback)`. The callba
 - **`bin/everystate`**: a TLA+ model checker with TLC's command line and output and no Java, built on first use from a fork pinned to one commit. statechart and `tests/queue-model.sh` both check with it, and nothing in the package runs Java. All three are slash-command only.
 - Run `tests/queue-model.sh --idle` for the idle-thread model and its mutants. Run `tests/queue-model.sh` for the full suite. Checkouts sharing a cache take one lock. On Linux with a systemd user manager and cgroup v2, the checks run serially with two CPUs, no swap and half the available memory under the tightest ancestor limit. GitHub-hosted runners use the full VM. A resource failure leaves the check incomplete.
 - **The guard** (`hooks/`, with its pi adapter in `pi/rule-guard.ts`): refuses the calls that would break an invariant. `hooks/README.md` lists them.
-- **The pi extensions** `subagent` (`pi/README.md`) and `tool-guard`, which bounds a bash call that declares no timeout by `run.idle_min`.
+- **The pi extensions** `subagent` (`pi/README.md`) and `tool-guard`, which bounds a bash call that declares no timeout by `run.idle_min`. Both act only in a configured repo, as the guard does.
 
 ## license
 

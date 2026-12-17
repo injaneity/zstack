@@ -12,10 +12,15 @@ const hooks = JSON.parse(fs.readFileSync(`${root}hooks/hooks.json`, "utf8")).hoo
 const command = (event: string) => hooks[event][0].hooks[0].command.replaceAll("${CLAUDE_PLUGIN_ROOT}", root.replace(/\/$/, ""));
 const repo = spawnSync("python3", ["-I", `${root}queue.py`, "get", "merge.repo"], { encoding: "utf8" }).stdout.trim();
 
-function guard(call: unknown, env: Record<string, string> = {}) {
+const configured = { ZSTACK_REPO: repo };
+const elsewhere = { ZSTACK_REPO: "" };
+
+function guard(call: unknown, env: Record<string, string> = configured) {
 	const text = typeof call === "string" ? call : JSON.stringify(call);
 	return spawnSync("sh", ["-c", command("PreToolUse")], { input: text, encoding: "utf8", env: { ...process.env, ...env } });
 }
+const session = (event: string, env: Record<string, string>, i = 0) =>
+	spawnSync("sh", ["-c", hooks[event][0].hooks[i].command.replaceAll("${CLAUDE_PLUGIN_ROOT}", root.replace(/\/$/, ""))], { encoding: "utf8", cwd: os.tmpdir(), env: { ...process.env, ...env } });
 
 test("the Claude Code hook refuses what the pi extension refuses, with exit 2 and the reason alone on stderr", () => {
 	const merge = guard({ tool_name: "Bash", tool_input: { command: `gh pr merge 12 --repo ${repo}` }, cwd: "/tmp" });
@@ -43,7 +48,7 @@ test("an allowed call passes in silence", () => {
 test("`gh pr ready` is refused whatever the environment says", () => {
 	const call = { tool_name: "Bash", tool_input: { command: `gh pr ready 12 --repo ${repo}` }, cwd: "/tmp" };
 	assert.equal(guard(call).status, 2);
-	assert.equal(guard(call, { ONIGIRI_READY_ALLOWED: "1" }).status, 2);
+	assert.equal(guard(call, { ...configured, ONIGIRI_READY_ALLOWED: "1" }).status, 2);
 });
 
 test("input the hook cannot read is refused, not waved through", () => {
@@ -52,10 +57,10 @@ test("input the hook cannot read is refused, not waved through", () => {
 
 test("the hook covers every tool that runs a command, writes a file or starts a helper, and session start prints the invariants", () => {
 	assert.deepEqual(hooks.PreToolUse[0].matcher.split("|").sort(), ["Agent", "Bash", "Edit", "MultiEdit", "NotebookEdit", "Task", "Write", "mcp__.*__delegate_task"]);
-	const rules = spawnSync("sh", ["-c", command("SessionStart")], { encoding: "utf8" });
+	const rules = session("SessionStart", configured);
 	assert.equal(rules.status, 0);
 	assert.match(rules.stdout, /^## Invariants/m);
-	const warm = spawnSync("sh", ["-c", hooks.SessionStart[0].hooks[1].command.replaceAll("${CLAUDE_PLUGIN_ROOT}", root.replace(/\/$/, ""))], { encoding: "utf8", cwd: os.tmpdir() });
+	const warm = session("SessionStart", configured, 1);
 	assert.match(hooks.SessionStart[0].hooks[1].command, /queue\.py" warm$/);
 	assert.deepEqual([warm.status, warm.stdout], [0, ""]);
 });
@@ -74,12 +79,12 @@ test("a machine with its own config directory gets its own rules and its own gua
 		fs.mkdirSync(path.join(dir, "repos", "acme", "widgets"), { recursive: true });
 		fs.writeFileSync(path.join(dir, "machines", "default.toml"), fs.readFileSync(`${root}config/machines/default.toml`, "utf8").replaceAll(repo, "acme/widgets"));
 		fs.writeFileSync(path.join(dir, "repos", "acme", "widgets", "policy.toml"), fs.readFileSync(`${root}config/repos/${repo}/policy.toml`, "utf8").replaceAll(repo, "acme/widgets"));
-		const env = { ZSTACK_CONFIG: dir };
+		const env = { ZSTACK_CONFIG: dir, ZSTACK_REPO: "acme/widgets" };
 		const merge = (r: string) => guard({ tool_name: "Bash", tool_input: { command: `gh pr merge 12 --repo ${r}` }, cwd: "/tmp" }, env);
 		assert.equal(merge("acme/widgets").status, 2);
 		assert.match(merge("acme/widgets").stderr, /in acme\/widgets/);
 		assert.equal(merge(repo).status, 0);
-		const rules = spawnSync("sh", ["-c", command("SessionStart")], { encoding: "utf8", env: { ...process.env, ...env } });
+		const rules = session("SessionStart", env);
 		assert.match(rules.stdout, /acme\/widgets/);
 		assert.doesNotMatch(rules.stdout, new RegExp(repo));
 	} finally {
@@ -88,9 +93,12 @@ test("a machine with its own config directory gets its own rules and its own gua
 });
 
 test("a config directory that is not there refuses every guarded call instead of falling back to the package's", () => {
-	const env = { ZSTACK_CONFIG: "/nonexistent/zstack-config" };
-	assert.equal(guard({ tool_name: "Bash", tool_input: { command: `gh pr merge 12 --repo ${repo}` }, cwd: "/tmp" }, env).status, 2);
-	assert.notEqual(spawnSync("sh", ["-c", command("SessionStart")], { encoding: "utf8", env: { ...process.env, ...env } }).status, 0);
+	for (const where of [configured, elsewhere]) {
+		const env = { ...where, ZSTACK_CONFIG: "/nonexistent/zstack-config" };
+		assert.equal(guard({ tool_name: "Bash", tool_input: { command: `gh pr merge 12 --repo ${repo}` }, cwd: "/tmp" }, env).status, 2);
+		assert.equal(guard({ tool_name: "Bash", tool_input: { command: "git push --force" }, cwd: "/tmp" }, env).status, 2);
+		assert.notEqual(session("SessionStart", env).status, 0);
+	}
 });
 
 test("a helper runs on the model the config gives its role, never as a subagent of the coding model", () => {
@@ -130,7 +138,7 @@ test("a delegate must match provider, model and effort on one seat", (t) => {
 	const run = (providerInstanceId: string, options?: unknown) => guard({
 		tool_name: "mcp__t3-code__delegate_task",
 		tool_input: { role: "design", mode: "wait", target: { providerInstanceId, model: "same", options } },
-	}, { ZSTACK_CONFIG: dir, ZSTACK_MACHINE: "default" });
+	}, { ...configured, ZSTACK_CONFIG: dir, ZSTACK_MACHINE: "default" });
 	assert.equal(run("codex", { reasoningEffort: "high" }).status, 0);
 	assert.equal(run("claudeAgent", [{ id: "effort", value: "low" }]).status, 0);
 	for (const options of [undefined, { reasoningEffort: "low" }, { effort: "low" }, [{ id: "reasoningEffort", value: "high" }, { id: "reasoningEffort", value: "low" }]]) {
@@ -138,4 +146,20 @@ test("a delegate must match provider, model and effort on one seat", (t) => {
 		assert.equal(result.status, 2);
 		assert.match(result.stderr, /configured effort/);
 	}
+});
+
+test("outside a repo the machine works on, zstack does nothing: no session hooks and no guard", () => {
+	for (const [event, i] of [["SessionStart", 0], ["SessionStart", 1], ["Stop", 0], ["StopFailure", 0], ["SessionEnd", 0]] as const) {
+		const r = session(event, elsewhere, i);
+		assert.deepEqual([r.status, r.stdout, r.stderr], [0, "", ""], `${event} ${i}`);
+	}
+	const call = (tool_name: string, tool_input: unknown, env = elsewhere) => guard({ tool_name, tool_input, cwd: "/tmp" }, env).status;
+	for (const command of ["git push --force origin main", `gh pr merge 12 --repo ${repo}`, `gh pr edit 12 --repo ${repo} --remove-label hold`, `gh issue close 3 --repo ${repo}`])
+		assert.equal(call("Bash", { command }), 0, command);
+	assert.equal(call("Write", { file_path: "/tmp/x/queue.json" }), 0);
+	assert.equal(call("Agent", { subagent_type: "zstack:verifier", prompt: "x" }), 0);
+	assert.equal(call("mcp__t3-code__delegate_task", { role: "review", mode: "async", target: { model: "x" } }), 0);
+	for (const command of ["git push --force", `gh pr merge 12 --repo ${repo}`])
+		assert.equal(call("Bash", { command }, configured), 2, command);
+	assert.equal(call("Write", { file_path: "/tmp/x/queue.json" }, configured), 2);
 });
