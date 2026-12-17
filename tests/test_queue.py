@@ -1025,6 +1025,27 @@ class Approve(Case):
         self.forge.issues[1] = []
         self.assertEqual(queue.step(self.pol)["cleared"], [{"id": "app-1", "why": "PR 40 merged"}])
 
+    def test_one_followup_per_pr_head_until_approval_or_new_head(self):
+        self.run_("a", thread="first")
+        self.pr_open(40)
+        queue.verified(self.pol, "a", 40, H1, "fail")
+        queue.release(self.pol, "a")
+        self.status["first"] = "completed"
+        self.threads["a"] = ("second", "/nowhere/second")
+        self.assertIsNotNone(queue.step(self.pol)["launched"])
+        queue.release(self.pol, "a")
+        self.status["second"] = "completed"
+        self.assertIsNone(queue.step(self.pol)["launched"])
+        self.assertIsNone(queue.step(self.pol, include_waiting=False)["launched"])
+        queue.approve(self.pol, "a")
+        self.threads["a"] = ("third", "/nowhere/third")
+        self.assertIsNotNone(queue.step(self.pol)["launched"])
+        queue.release(self.pol, "a")
+        self.status["third"] = "completed"
+        self.assertIsNone(queue.step(self.pol)["launched"])
+        self.forge.prs[40]["head"] = H2
+        self.assertIsNotNone(queue.step(self.pol)["launched"])
+
     def test_a_pr_dropped_from_the_merge_queue_whose_thread_ended_goes_back_to_tasks_once_with_its_priority_and_runs_on_that_pr(self):
         self.run_("a", thread="t-a", text="Fix the parser", priority=5)
         self.pr_open(40)
