@@ -1694,7 +1694,7 @@ class Release(Case):
         row = self.file()["running"]["held"]["task"]
         hook = queue.Patent(self.pol)
         for x in ("held", "died", "marked", "lookup"):
-            with patch.dict(os.environ, {queue.THREAD_VAR: f"t-{x}"}), patch.object(queue, "lint", lambda head, cwd=None: []), \
+            with patch.dict(os.environ, {queue.THREAD_VAR: f"t-{x}"}), patch.object(queue, "lint", lambda head, cwd=None, remote=None: []), \
                     patch.object(queue.Patent, "diff_hits", lambda self, head, cwd=None: ["src/sealing.rs"]):
                 said = io.StringIO()
                 refused = hook.main(["origin", f"https://github.com/{REPO}"], io.StringIO(f"refs/heads/{x} {H1} refs/heads/{x} {'0' * 40}\n"),
@@ -1751,7 +1751,7 @@ class Release(Case):
         (self.root / "wt-bare").mkdir()
         self.run_("bare", worktree=str(self.root / "wt-bare"), text="do bare")
         woken = len(self.wakes)
-        with patch.dict(os.environ), patch.object(queue, "lint", lambda head, cwd=None: []), \
+        with patch.dict(os.environ), patch.object(queue, "lint", lambda head, cwd=None, remote=None: []), \
                 patch.object(queue.Patent, "diff_hits", lambda self, head, cwd=None: ["src/sealing.rs"]):
             os.environ.pop(queue.THREAD_VAR, None)
             hook.main(["origin", f"https://github.com/{REPO}"], io.StringIO(f"refs/heads/bare {H1} refs/heads/bare {'0' * 40}\n"),
@@ -1763,7 +1763,7 @@ class Release(Case):
         (self.root / "wt-mixed").mkdir()
         self.run_("mixed", worktree=str(self.root / "wt-mixed"), text="do mixed")
         queue.log_push(self.pol, "origin", "refs/heads/mixed", H1, cwd=str(self.root / "wt-mixed"))
-        with patch.dict(os.environ, {queue.THREAD_VAR: "t-mixed"}), patch.object(queue, "lint", lambda head, cwd=None: []), \
+        with patch.dict(os.environ, {queue.THREAD_VAR: "t-mixed"}), patch.object(queue, "lint", lambda head, cwd=None, remote=None: []), \
                 patch.object(queue.Patent, "diff_hits", lambda self, head, cwd=None: ["src/sealing.rs"]):
             hook.main(["origin", f"https://github.com/{REPO}"], io.StringIO(f"refs/heads/mixed {H2} refs/heads/mixed {H1}\n"),
                       cwd=str(self.root / "wt-mixed"), staging_ok=lambda: False, out=io.StringIO())
@@ -1774,7 +1774,7 @@ class Release(Case):
         self.assertEqual(([x["id"] for x in got["cleared"]], got["launched"]["id"]), (["mixed"], "mixed"))
         (self.root / "wt-early").mkdir()
         self.run_("early", worktree=str(self.root / "wt-early"), text="do early")
-        with patch.dict(os.environ, {queue.THREAD_VAR: "t-early"}), patch.object(queue, "lint", lambda head, cwd=None: []), \
+        with patch.dict(os.environ, {queue.THREAD_VAR: "t-early"}), patch.object(queue, "lint", lambda head, cwd=None, remote=None: []), \
                 patch.object(queue.Patent, "diff_hits", lambda self, head, cwd=None: ["src/sealing.rs"]):
             hook.main(["origin", f"https://github.com/{REPO}"], io.StringIO(f"refs/heads/early {H1} refs/heads/early {'0' * 40}\n"),
                       cwd=str(self.root / "wt-early"), staging_ok=lambda: False, out=io.StringIO())
@@ -1787,7 +1787,7 @@ class Release(Case):
         self.assertEqual(([x["id"] for x in got["cleared"]], got["launched"]["id"], len(self.wakes)), (["early"], "early", woken + 1))
         (self.root / "wt-open").mkdir()
         self.run_("open", worktree=str(self.root / "wt-open"), text="do open")
-        with patch.dict(os.environ, {queue.THREAD_VAR: "t-open"}), patch.object(queue, "lint", lambda head, cwd=None: []), \
+        with patch.dict(os.environ, {queue.THREAD_VAR: "t-open"}), patch.object(queue, "lint", lambda head, cwd=None, remote=None: []), \
                 patch.object(queue.Patent, "diff_hits", lambda self, head, cwd=None: ["src/sealing.rs"]):
             hook.main(["origin", f"https://github.com/{REPO}"], io.StringIO(f"refs/heads/open {H2} refs/heads/open {H1}\n"),
                       cwd=str(self.root / "wt-open"), staging_ok=lambda: False, out=io.StringIO())
@@ -1798,7 +1798,7 @@ class Release(Case):
         self.pr_open(50)
         (self.root / "wt-found").mkdir()
         self.run_("found", worktree=str(self.root / "wt-found"), text="do found")
-        with patch.dict(os.environ, {queue.THREAD_VAR: "t-found"}), patch.object(queue, "lint", lambda head, cwd=None: []), \
+        with patch.dict(os.environ, {queue.THREAD_VAR: "t-found"}), patch.object(queue, "lint", lambda head, cwd=None, remote=None: []), \
                 patch.object(queue.Patent, "diff_hits", lambda self, head, cwd=None: ["src/sealing.rs"]):
             hook.main(["origin", f"https://github.com/{REPO}"], io.StringIO(f"refs/heads/found {H2} refs/heads/found {H1}\n"),
                       cwd=str(self.root / "wt-found"), staging_ok=lambda: False, out=io.StringIO())
@@ -1814,7 +1814,7 @@ class Release(Case):
         self.run_("shut", worktree=str(self.root / "wt-shut"), text="do shut")
         self.forge.prs[36] = {"head": H2, "branch": "shut", "state": "CLOSED"}
         queue.locked(self.pol, lambda q: (q["running"]["shut"].update(pr=36), True))
-        with patch.dict(os.environ, {queue.THREAD_VAR: "t-shut"}), patch.object(queue, "lint", lambda head, cwd=None: []), \
+        with patch.dict(os.environ, {queue.THREAD_VAR: "t-shut"}), patch.object(queue, "lint", lambda head, cwd=None, remote=None: []), \
                 patch.object(queue.Patent, "diff_hits", lambda self, head, cwd=None: ["src/sealing.rs"]):
             hook.main(["origin", f"https://github.com/{REPO}"], io.StringIO(f"refs/heads/shut {H1} refs/heads/shut {H2}\n"),
                       cwd=str(self.root / "wt-shut"), staging_ok=lambda: False, out=io.StringIO())
@@ -1825,7 +1825,7 @@ class Release(Case):
             (self.root / f"wt-{x}").mkdir()
             self.run_(x, text=f"do {x}")
             queue.locked(self.pol, lambda q, x=x: (q["running"][x].update(worktree=None), True))
-            with patch.dict(os.environ), patch.object(queue, "lint", lambda head, cwd=None: []), \
+            with patch.dict(os.environ), patch.object(queue, "lint", lambda head, cwd=None, remote=None: []), \
                     patch.object(queue.Patent, "diff_hits", lambda self, head, cwd=None: ["src/sealing.rs"]), \
                     patch.object(queue, "wake", lambda pol, kind, said, pr=None, thread=None, status=status: self.wake(pol, kind, said) and status):
                 os.environ.pop(queue.THREAD_VAR, None)
@@ -1843,7 +1843,7 @@ class Release(Case):
             (self.root / f"wt-{x}").mkdir()
             self.run_(x, text=f"do {x}")
             queue.locked(self.pol, lambda q, x=x: (q["running"][x].update(worktree=None), True))
-            with patch.dict(os.environ, {queue.THREAD_VAR: f"t-{x}"}), patch.object(queue, "lint", lambda head, cwd=None: []), \
+            with patch.dict(os.environ, {queue.THREAD_VAR: f"t-{x}"}), patch.object(queue, "lint", lambda head, cwd=None, remote=None: []), \
                     patch.object(queue.Patent, "diff_hits", lambda self, head, cwd=None: ["src/sealing.rs"]):
                 hook.main(["origin", f"https://github.com/{REPO}"], io.StringIO(f"refs/heads/{x} {H1} refs/heads/{x} {'0' * 40}\n"),
                           cwd=str(self.root / f"wt-{x}"), staging_ok=lambda: False, out=io.StringIO())
@@ -1888,7 +1888,7 @@ class Release(Case):
                 queue.log_push(self.pol, "origin", f"refs/heads/{x}", pushed, cwd=str(tree))
                 git("commit", "-q", "--allow-empty", "-m", "three", cwd=tree)
             head = git("rev-parse", "HEAD", cwd=tree)
-            with patch.dict(os.environ, {queue.THREAD_VAR: f"t-{x}"}), patch.object(queue, "lint", lambda head, cwd=None: []), \
+            with patch.dict(os.environ, {queue.THREAD_VAR: f"t-{x}"}), patch.object(queue, "lint", lambda head, cwd=None, remote=None: []), \
                     patch.object(queue.Patent, "diff_hits", lambda self, head, cwd=None: ["src/sealing.rs"]):
                 queue.Patent(self.pol).main(["origin", f"https://github.com/{REPO}"], io.StringIO(f"HEAD {head} refs/heads/{x} {'0' * 40}\n"),
                                             cwd=str(tree), staging_ok=lambda: False, out=io.StringIO())
