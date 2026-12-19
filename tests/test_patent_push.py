@@ -361,6 +361,27 @@ class PatentPush(unittest.TestCase):
                 self.assertEqual(g("ls-remote", pub, "refs/heads/onigiri/z"), "")
                 self.assertFalse(os.path.exists(f"{root}/events.log"))
 
+    def test_a_trailer_already_on_the_remote_branch_does_not_block_later_pushes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g, pub, work, root = self.repo(tmp)
+            g("checkout", "-qb", "onigiri/old", cwd=work)
+            Path(work, "a.rs").write_text("fn a() {}\n")
+            g("add", ".", cwd=work)
+            g("commit", "-qm", "fix: a\n\nCo-authored-by: Claude <noreply@anthropic.com>", cwd=work)
+            g("push", "-q", "--no-verify", "origin", "onigiri/old", cwd=work)
+            Path(work, "b.rs").write_text("fn b() {}\n")
+            g("add", ".", cwd=work)
+            g("commit", "-qm", "fix: b", cwd=work)
+            r = subprocess.run(["git", "push", "origin", "onigiri/old"], cwd=work, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(g("ls-remote", pub, "refs/heads/onigiri/old").split()[0], g("rev-parse", "HEAD", cwd=work).strip())
+            Path(work, "c.rs").write_text("fn c() {}\n")
+            g("add", ".", cwd=work)
+            g("commit", "-qm", "fix: c\n\nCo-authored-by: Claude <noreply@anthropic.com>", cwd=work)
+            r = subprocess.run(["git", "push", "origin", "onigiri/old"], cwd=work, capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("push refused", r.stderr)
+
     def test_someone_elses_trailer_and_what_the_repos_own_ci_checks_are_pushed(self):
         with tempfile.TemporaryDirectory() as tmp:
             g, pub, work, root = self.repo(tmp)

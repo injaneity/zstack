@@ -67,7 +67,7 @@ test = "tests/test_patent_push.py"
 [[repos."acme/app".invariant]]
 id = "text"
 text = '''PR titles use Conventional Commit syntax. Commit messages, PR titles and PR bodies name no model, agent or tool, with no `Co-authored-by` trailer or "Generated with" line for one, and no local machine paths.'''
-enforced = "the clone's pre-push hook refuses tool trailers on commits"
+enforced = "the clone's pre-push hook refuses tool trailers on the commits a push adds"
 test = "tests/test_patent_push.py::test_a_push_whose_commit_carries_a_tool_trailer_is_refused_with_the_reason"
 
 [[repos."acme/app".invariant]]

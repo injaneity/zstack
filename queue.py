@@ -1688,10 +1688,11 @@ def status_paths(name_status):
     return [p for line in name_status.splitlines() for p in line.split("\t")[1:]]
 
 
-def lint(head, cwd=None):
+def lint(head, cwd=None, remote=ZERO):
     _, ident = git("var", "GIT_COMMITTER_IDENT", cwd=cwd)
     me = ident[ident.find("<") + 1:ident.find(">")]
-    rc, log = git("log", "--no-merges", "--format=%H%x00%ce%x00%B%x01", head, "--not", "refs/remotes/origin/main", cwd=cwd)
+    seen = [remote] if remote != ZERO and git("cat-file", "-e", f"{remote}^{{commit}}", cwd=cwd)[0] == 0 else []
+    rc, log = git("log", "--no-merges", "--format=%H%x00%ce%x00%B%x01", head, "--not", "refs/remotes/origin/main", *seen, cwd=cwd)
     out = []
     for entry in log.split("\x01") if rc == 0 else []:
         c, _, rest = entry.strip().partition("\x00")
@@ -1837,9 +1838,9 @@ class Patent:
             f = line.rsplit(" ", 3)
             if len(f) != 4 or f[1] == ZERO:
                 continue
-            _, head, remote_ref, _ = f
+            _, head, remote_ref, remote = f
             branch = remote_ref[len("refs/heads/"):] if remote_ref.startswith("refs/heads/") else remote_ref
-            if problems := lint(head, cwd):
+            if problems := lint(head, cwd, remote):
                 refuse = 1
                 out.write(f"push refused: {branch} breaks the repo's invariants: " + "; ".join(problems)
                           + ". Fix the commits and push again; do not skip the hook.\n")
