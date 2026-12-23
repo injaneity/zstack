@@ -12,7 +12,7 @@ Three jobs: **Open** ends every change, and the invariant `merge-verified` decid
 
 **Clean the diff.** Remove narrating comments, guards for impossible states, dead compatibility paths, and edits outside the stated scope.
 
-**Verify it cold.** Spawn the `verifier` (`zstack` Subagents). Have `coding` fix the real findings, and note dismissals with the reason in the description.
+**Verify it cold.** Spawn the `verifier` (`zstack` Subagents). Fix the real findings, and note dismissals with the reason in the description.
 
 **Title.** `type(scope): subject`, short and imperative, naming a real symbol when one carries the change.
 
@@ -20,9 +20,9 @@ Three jobs: **Open** ends every change, and the invariant `merge-verified` decid
 - `## Why`: the problem and approach, one to three sentences.
 - `## What changed`: one to three bullets.
 - `## Scope`: always. What it covers and leaves out.
-- `## Tradeoffs`: only alternatives a reviewer would ask about.
+- `## Tradeoffs`: only alternatives a reviewer would ask about, and a hot path's time before and after.
 - `## Blast Radius`: who it touches and why that's safe or risky.
-- `## Verification`: one to three real runs and their outcomes. Perf gets one number, before and after.
+- `## Verification`: one to three real runs and their outcomes.
 
 Run it through **unslop**. Screenshots go after the sections. Prefer several narrow PRs, each branched from trunk. Open it ready, unless the brief says to propose it first or not to merge yet: then open it as a draft and leave it one. Read `gh pr view` before describing its status. Post the URL. **You own its CI.** When your PR is red at a head you pushed, the orchestrator sends the failing checks back to this thread (at most `fix_attempts` times per PR, `ci.fix_attempts`). Diagnose it as Land step 5 says, fix it, push, and have the verifier check the new head; rerun a cancelled or timed-out job yourself. Put under `questions:` only what needs the owner's call. Where the invariant `merge-verified` lets you merge, wait for `gh pr checks` to be green and `gh pr view <pr> --json mergeable` to say `MERGEABLE`, then confirm `state` is `MERGED`.
 
@@ -42,8 +42,8 @@ Run it through **unslop**. Screenshots go after the sections. Prefer several nar
 
 You own the verdict, not the patch. Don't fix, post, or merge unless asked.
 
-1. Read the PR and its full diff. Record the head SHA and the behavior it claims.
-2. Spawn the `verifier` on the PR's diff at that head, with the behavior it claims as the test plan. It runs the checks and exercises the behavior on its real surface, and runs a failing check at the base before blaming the PR. Green CI and reading the source are not verification.
+1. Read the PR and its full diff. Record the head SHA and the behavior it claims. If a maintainer's PR, open or merged, already covers it, report that instead of salvaging.
+2. Spawn the `verifier` on the PR's diff at that head, with the behavior it claims as the test plan. It runs the checks and exercises the behavior on its real surface, and runs a failing check at the base before blaming the PR. Reading the source is not verification, and neither is green CI that never ran the behavior.
 3. Write the verdict with its evidence and limits, then cut claims the evidence doesn't support.
 
 `PASS`, `PASS+NOTES` (non-blocking caveats), `FAIL` (a demonstrated defect), or `BLOCKED` (the environment prevents a check). A required check that never ran is not a pass. Pin it to the full 40-character head sha and put it in your run report, naming what ran and what was skipped, as the guidance `checks-owner` says.

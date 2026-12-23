@@ -96,8 +96,9 @@ class Invariants(unittest.TestCase):
                 self.assertIn(rid, ids, f"{f} quotes {rid}, which a repo with no such entry could not render")
 
     def test_named_entries_render_one_bullet_each_in_order(self):
-        self.assertEqual(policy.render(INV, ["scope-no-numbers", "issue-close"]).splitlines(),
-                         ["- Bench numbers and timings stay out of commits and PR text.",
+        self.assertEqual(policy.render(INV, ["merge-existing", "issue-close"]).splitlines(),
+                         ["- For an existing PR, start from its live head and update by merging main. "
+                          "Commits that came from main are not yours to rewrite.",
                           "- A `acme/app` issue is closed by hand only when one of our merged PRs fixed it, with a comment naming that PR: "
                           '`gh issue close <n> -R acme/app --comment "Fixed by #<pr>."`.'])
         with self.assertRaisesRegex(policy.Refused, "no invariant or guidance nope"):
