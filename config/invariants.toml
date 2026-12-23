@@ -71,8 +71,12 @@ id = "merge-existing"
 text = '''For an existing PR, start from its live head and update by merging main. Commits that came from main are not yours to rewrite.'''
 
 [[guidance]]
-id = "scope-no-numbers"
-text = '''Bench numbers and timings stay out of commits and PR text.'''
+id = "hot-path-timing"
+text = '''A change to a hot path, or one that adds a wait, retry, poll or per-item call outside tests, states its normal-case time before and after in one line under `## Tradeoffs`, never in a commit message. Only {people.owner} accepts a slowdown.'''
+
+[[guidance]]
+id = "small-fix"
+text = '''A fix is the smallest one that works, and shares a sibling platform's logic instead of repeating it where it can. A change that removes more than it adds is never held for its size.'''
 
 [[guidance]]
 id = "no-invented-limits"
