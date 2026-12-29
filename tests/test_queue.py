@@ -2241,7 +2241,7 @@ class Pass(Case):
                     patch.object(queue, "warm") as warmed:
                 self.assertEqual(LAUNCH(self.pol, up), ("mcp:2", str(wt)))
                 warmed.assert_called_once_with(self.pol, str(wt))
-            for name, option in (("claudeAgent", "effort=medium"), ("codex", "reasoningEffort=medium")):
+            for name, option in (("claudeAgent", "effort=medium"), ("codex", "reasoningEffort=medium"), ("antigravity", "thought_level=medium")):
                 with patch.dict(main, provider=name, effort="medium"):
                     LAUNCH(self.pol, up)
                 args = json.loads((self.root / "calls").read_text().splitlines()[-2])["argv"]

@@ -78,13 +78,17 @@ class Policy(unittest.TestCase):
 
     def test_effort_belongs_to_one_seat(self):
         self.assertEqual(self.run_("seat", "designer").stdout, "codex gpt-6.1-terra\n")
-        for level in ("low", "medium", "high"):
+        for level in ("low", "medium", "high", "xhigh", "persistent"):
             self.edit('designer = { provider = "codex", model = "gpt-6.1-terra" }',
                       f'designer = {{ provider = "codex", model = "example", effort = "{level}" }}')
             self.assertEqual(self.run_("seat", "designer").stdout, f"codex example {level}\n")
             targets = json.loads(self.run_("targets").stdout)
             self.assertEqual(targets["designer"], {"providerInstanceId": "codex", "model": "example", "options": {"reasoningEffort": level}})
             self.assertNotIn("options", targets["verifier"])
+        self.edit('main = { provider = "claudeAgent", model = "claude-opus-5-5" }',
+                  'main = { provider = "antigravity", model = "gemini-4-neon", effort = "high" }')
+        self.assertEqual(json.loads(self.run_("targets").stdout)["main"],
+                         {"providerInstanceId": "antigravity", "model": "gemini-4-neon", "options": {"thought_level": "high"}})
         for bad in ('"unknown"', '""', 'false', '1'):
             self.edit('coding = {', f'coding = {{ effort = {bad},')
             self.assertIn("models.coding must be", self.run_("check").stderr)

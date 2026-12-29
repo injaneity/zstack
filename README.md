@@ -35,7 +35,7 @@ Needs `git`, `gh`, and `python3` 3.9 or newer on `PATH` (`queue.py` uses `tomlli
 4. Link the pre-push hook into each configured clone: `ln -s <zstack>/hooks/pre-push <clone>/.git/hooks/pre-push`.
 5. Add each clone to T3 Code as a project, set `run.t3`, and optionally schedule `<zstack>/queue.py update && <zstack>/queue.py pass` (or independent `pickup` and `maintain`).
 
-Each seat in `[models]` (`main`, `designer`, `coding`, `verifier`) sets `provider`, `model`, and optional `effort` (`"low"`, `"medium"`, or `"high"`). `queue.py targets` prints the T3 targets JSON (`effort` for Claude, `reasoningEffort` for Codex).
+Each seat in `[models]` (`main`, `designer`, `coding`, `verifier`) sets `provider`, `model`, and optional `effort` (`"low"`, `"medium"`, `"high"`, `"xhigh"`, or `"persistent"`). `queue.py targets` prints the T3 targets JSON (`effort` for Claude, `reasoningEffort` for Codex, `thought_level` for Antigravity).
 
 ## Independent pickup and maintenance
 

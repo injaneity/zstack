@@ -98,7 +98,7 @@ def pos_int(v):
 def seat(v):
     return (isinstance(v, dict) and set(v) - {"effort"} == {"provider", "model"}
             and all(isinstance(x, str) and x.strip() for x in v.values())
-            and ("effort" not in v or v["effort"] in ("low", "medium", "high")))
+            and ("effort" not in v or v["effort"] in ("low", "medium", "high", "xhigh", "persistent")))
 
 
 def names(v):
@@ -119,7 +119,7 @@ def line_with(key):
 
 ROLES = ("main", "designer", "coding", "verifier")
 START_SECONDS = 120
-SEAT = (seat, "a {provider, model} table with optional effort (low, medium, high)")
+SEAT = (seat, "a {provider, model} table with optional effort (low, medium, high, xhigh, persistent)")
 PATHISH = (lambda v: text(v) and v.startswith(("/", "~/")), "a path from / or ~/")
 BOOL = (lambda v: type(v) is bool, "true or false")
 MACHINE = {
@@ -365,7 +365,7 @@ def seat_for(want, data=None):
 def t3_target(s):
     target = {"providerInstanceId": s["provider"], "model": s["model"]}
     if "effort" in s:
-        option = {"codex": "reasoningEffort", "claudeAgent": "effort"}.get(s["provider"])
+        option = {"codex": "reasoningEffort", "claudeAgent": "effort", "antigravity": "thought_level"}.get(s["provider"])
         if not option:
             raise Refused(f"unknown T3 effort option for provider {s['provider']!r}")
         target["options"] = {option: s["effort"]}
