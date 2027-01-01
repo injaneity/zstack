@@ -782,7 +782,7 @@ BRIEF = """# {id}
 
 repo: a worktree of `{clone}`
 
-Follow the zstack skill and these invariants:
+Read and follow `{skill}` and these invariants:
 
 {rules}
 
@@ -816,6 +816,7 @@ def brief(pol, it):
         plan = ("Choose the operating systems this task requires. Report any unavailable targets. Available in this thread:\n"
                 + "\n".join(f"- {name}: {how}" for name, how in available.items()) + "\n\n")
     return BRIEF.format(id=it["id"], task=plan + it["task"], clone=pol["host"]["clone"], queue=os.path.join(PKG, "queue.py"),
+                        skill=os.path.join(PKG, "skills", "zstack", "SKILL.md"),
                         rules=rules, guidance=said, env=" ".join(f"{k}={shlex.quote(v)}" for k, v in env.items() if v))
 
 

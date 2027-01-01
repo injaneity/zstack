@@ -1,12 +1,13 @@
 ---
 name: zstack
-description: "Structured workflow for repos configured in zstack.toml (manual runs or auto-picked queue tasks). Main agent explores and designs, asks for a second design opinion, delegates implementation to coding and cold verification to verifier, then decides merge or no merge. Never applies outside configured repos."
+description: "Explicit-only structured workflow for repos configured in zstack.toml. Load only when invoked explicitly (/zstack or $zstack) or from a zstack queue brief. Never auto-load on ordinary manual runs."
+disable-model-invocation: true
 license: MIT
 ---
 
 # zstack
 
-A drop-in structured workflow for configured repos, whether started manually or picked up from the queue (with or without preapproval). Outside repos listed in `zstack.toml`, zstack stays inert.
+An explicit-only structured workflow for configured repos, used by queue passes or when invoked directly with `/zstack` or `$zstack`. Outside repos listed in `zstack.toml`, zstack stays inert.
 
 ## Flow
 
@@ -27,7 +28,7 @@ The invariants live in `config/invariants.toml` in the zstack package plus the r
 - **A refactor** pins behavior first with a characterization test, snapshot, or equivalence harness, lands deletions first, and is reverted if it does not lower reader load.
 - **A measurement** uses a proven, frozen harness and keeps a change only when it moves past noise.
 - **Every change** is small ordered commits, moves callers and deletes the old API with no shims, and ends in a PR (`playbooks/pull-requests.md`). Follow-ups get their own PRs.
-- **Every claim** is measured, inferred, or a guess, and you say which. Prose goes through **unslop**.
+- **Every claim** is measured, inferred, or a guess, and you say which. Prose goes through **unslop** (`../unslop/SKILL.md`).
 
 ## Subagents
 
