@@ -1,6 +1,7 @@
 ---
 name: unslop
 description: Cut AI tells from any writing, including PR descriptions, commit messages, docs, and replies.
+disable-model-invocation: true
 ---
 
 # Unslop

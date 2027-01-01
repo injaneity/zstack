@@ -201,5 +201,24 @@ class NoVerifiedComment(unittest.TestCase):
         self.assertIn("queue.py verified", next(r["text"] for r in INV["stack"] if r["id"] == "turn-ends-verified"))
 
 
+class ExplicitSkillInvocation(unittest.TestCase):
+    def test_skills_disable_implicit_model_invocation(self):
+        skills = sorted(p.parent for p in (PKG / "skills").glob("*/SKILL.md"))
+        self.assertTrue(skills)
+        for skill_dir in skills:
+            lines = (skill_dir / "SKILL.md").read_text().splitlines()
+            self.assertEqual(lines[0].strip(), "---", skill_dir.name)
+            end = lines.index("---", 1)
+            frontmatter = "\n".join(lines[1:end])
+            self.assertRegex(frontmatter, r"(?m)^disable-model-invocation:\s*true$", skill_dir.name)
+            openai_yaml = skill_dir / "agents" / "openai.yaml"
+            self.assertTrue(openai_yaml.is_file(), f"{skill_dir.name} missing agents/openai.yaml")
+            self.assertRegex(openai_yaml.read_text(), r"(?m)^\s*allow_implicit_invocation:\s*false$", skill_dir.name)
+
+    def test_queue_brief_loads_zstack_skill_by_explicit_path(self):
+        text = policy.brief(POLICY, {"id": "acme-1", "task": "test"})
+        self.assertIn(f"`{PKG / 'skills' / 'zstack' / 'SKILL.md'}`", text)
+
+
 if __name__ == "__main__":
     unittest.main()

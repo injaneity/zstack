@@ -1,6 +1,7 @@
 ---
 name: create-verification-skill
-description: "Generate a project-local verification skill that drives your app the way a user does, in any language, framework, or platform. Use for /skill:create-verification-skill, \"make a verify skill for this repo\", or when a project has no scripted way to prove UI, CLI, or service behavior."
+description: "Generate a project-local verification skill that drives your app the way a user does, in any language, framework, or platform. Use for /create-verification-skill, \"make a verify skill for this repo\", or when a project has no scripted way to prove UI, CLI, or service behavior."
+disable-model-invocation: true
 ---
 
 # Create a verification skill
@@ -21,7 +22,7 @@ If the checkout doesn't build or start as-is, fix that first or report it precis
 
 ## 2. Generate the skill
 
-Write `.pi/skills/verify-<app>/SKILL.md` with YAML frontmatter: `name: verify-<app>` and a `description` that names the app, the surface, and when to reach for it. Without frontmatter the skill never registers. Give it these sections, each grounded in what the interview found, with no placeholders left:
+Write `.claude/skills/verify-<app>/SKILL.md` with YAML frontmatter: `name: verify-<app>` and a `description` that names the app, the surface, and when to reach for it. Without frontmatter the skill never registers. Give it these sections, each grounded in what the interview found, with no placeholders left:
 
 - **Launch:** the exact command that starts the app for verification, and how to tell it's ready (a log line, a prompt). Launch must reach a usable state from an empty data dir, including any migrations and seed data. Ready means usable, not just that a process answers. A database health check can pass while its init scripts are still running. Include teardown. A short-lived CLI or TUI has no server to keep alive, so launch means build the binary (or install deps) once, then start each drive in its own isolated PTY or tmux session.
 - **Doctor:** one read-only check that answers "is this instance worth driving?" It confirms the process is up, the version or build is right, the port is ours, and auth is valid. The skill tells its reader to run doctor first whenever anything looks off.
@@ -32,7 +33,7 @@ Write `.pi/skills/verify-<app>/SKILL.md` with YAML frontmatter: `name: verify-<a
 
 ## 3. Seed the feature map
 
-Create `.pi/skills/verify-<app>/features/README.md` plus one file per user-facing feature you can identify. Aim for the top 3 to 5 to start, from routes, commands, menus, or docs. Follow the shape in [`references/feature-map-example/`](references/feature-map-example/): a README index and one file per feature. Each file answers, from the user's point of view, what the feature is, how to reach it, how to drive it with the harness, and what observable end state proves it works. The four H2s are `Sub-features`, `How to get to it (user POV)`, `Driving it with <harness>`, and `Gotchas`. If the seed data lacks a precondition a journey needs, the journey reports a failure and the reason goes in that feature's `Gotchas`. Never weaken the journey to make it pass. The map is the repo's maintained verification source. A proof that drives one convenient entry point is incomplete when the map lists others.
+Create `.claude/skills/verify-<app>/features/README.md` plus one file per user-facing feature you can identify. Aim for the top 3 to 5 to start, from routes, commands, menus, or docs. Follow the shape in [`references/feature-map-example/`](references/feature-map-example/): a README index and one file per feature. Each file answers, from the user's point of view, what the feature is, how to reach it, how to drive it with the harness, and what observable end state proves it works. The four H2s are `Sub-features`, `How to get to it (user POV)`, `Driving it with <harness>`, and `Gotchas`. If the seed data lacks a precondition a journey needs, the journey reports a failure and the reason goes in that feature's `Gotchas`. Never weaken the journey to make it pass. The map is the repo's maintained verification source. A proof that drives one convenient entry point is incomplete when the map lists others.
 
 ## 4. Prove the generated skill before handing it over
 
@@ -42,4 +43,4 @@ The generated skill is repo content, not local agent config, so ship it as a Cha
 
 ## 5. Offer the maintenance loop
 
-Point the user at `/skill:maintain-verification-skill` for keeping the map honest as the app changes. Suggest a cadence only if they ask.
+Point the user at `/maintain-verification-skill` for keeping the map honest as the app changes. Suggest a cadence only if they ask.
